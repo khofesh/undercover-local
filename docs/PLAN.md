@@ -135,11 +135,11 @@ Rewrite `agent/main.py`: the tools over the API, instructions fetched from the b
 
 Add the brand styling (fonts, palette variables, light and dark modes), the layout with navigation, hash routing, a small typed API client in `dashboard/src/api.ts`, the queue view and the instructions view. Types match the backend's responses, with no `any`.
 
-- [ ] vitest tests pass for the queue (renders claims, state chips, counts per state, formats money as `$420.00`) and the instructions view, with `fetch` stubbed.
-- [ ] In the browser, checked with the Playwright MCP server: `http://localhost:5173/` shows 25 claims all marked Waiting, the brand fonts and colors are in use, and dark mode follows the system setting.
-- [ ] `#/instructions` shows the same text as `GET /api/instructions`, with no way to edit it.
-- [ ] Clicking a claim goes to `#/claims/<id>`.
-- [ ] `npm run check:ts` passes.
+- [x] vitest tests pass for the queue (renders claims, state chips, counts per state, formats money as `$420.00`) and the instructions view, with `fetch` stubbed.
+- [x] In the browser, checked with the Playwright MCP server (no MCP server is set up here, so checked with a Playwright script and screenshots): `http://localhost:5173/` shows 25 claims all marked Waiting, the brand fonts and colors are in use, and dark mode follows the system setting.
+- [x] `#/instructions` shows the same text as `GET /api/instructions`, with no way to edit it.
+- [x] Clicking a claim goes to `#/claims/<id>`.
+- [x] `npm run check:ts` passes.
 
 ## Phase 5: the claim view, live steps and sign-off
 

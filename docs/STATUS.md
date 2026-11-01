@@ -6,7 +6,7 @@ The claims pilot from `docs/PLAN.md`, in progress.
 
 - `backend/`: FastAPI on SQLite. The database is `undercover.db` at the repo root, or the path in `UNDERCOVER_DB`, created and seeded from `data/` on first start (never from `data/evals/` or `data/security/`). Read operations: `list_claims`, `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `get_instructions`, `list_handlers`. Claim steps and payments: `start_claim`, `record_step`, `record_decision`, `pay_claim`, `sign_off_claim`, `release_claim`. A claim is `waiting`, `in_progress`, `awaiting_signoff` or `decided`. The backend refuses to pay a payout over the $1,000 limit (`data/company.json`) until a handler signs off, and signing off records the payment. The agent's instructions are in `backend/instructions.md`.
 - `agent/`: the UnderCover Agent, `run(claim_id, thread_id)` in `agent/main.py`, built with `create_agent`. Its tools each call one backend operation: `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `record_decision` and `pay_claim`. It fetches its instructions from `get_instructions`. The runner records every tool call, result and reply as a step, and returns the claim to the queue if the run fails or ends without a decision. The backend's `run_agent` starts it in the background.
-- `dashboard/`: the skeleton's health page.
+- `dashboard/`: React and Vite in the brand styling, light and dark. The queue (`#/`) shows every claim with its state, decision and payout, and refreshes every three seconds. The instructions page (`#/instructions`) shows the agent's instructions, read only.
 - `e2e/`: one test of that page.
 
 ## Running it
