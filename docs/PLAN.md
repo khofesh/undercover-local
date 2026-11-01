@@ -145,11 +145,11 @@ Add the brand styling (fonts, palette variables, light and dark modes), the layo
 
 Build the claim view: claim details, policy summary, history, decision panel, payment status, the "Run the agent" button, the live step trail (polling while `in_progress`, stopping once the claim leaves that state) and the sign-off control.
 
-- [ ] vitest tests pass for each state of the view: waiting (shows the run button), in progress (shows steps and polls), awaiting sign-off (shows the handler picker; signing off calls `sign_off_claim` and refreshes), and decided (shows decision, payout, reasons, policy section and payment).
-- [ ] In the browser with the Playwright MCP server: `#/claims/CLM-1001` shows the story, the three items, the four documents and the Premium plan.
-- [ ] With a decision posted through the API for a claim over $1,000, the view says the payment is waiting for sign-off; choosing Dana Whitfield and signing off shows the claim as decided and paid.
-- [ ] With a real key, clicking "Run the agent" on a waiting claim shows steps appearing as the agent works, then its decision, with no page reload.
-- [ ] `npm run check:ts` passes.
+- [x] vitest tests pass for each state of the view: waiting (shows the run button), in progress (shows steps and polls), awaiting sign-off (shows the handler picker; signing off calls `sign_off_claim` and refreshes), and decided (shows decision, payout, reasons, policy section and payment).
+- [x] In the browser (checked with a Playwright script and screenshots, as in phase 4): `#/claims/CLM-1001` shows the story, the three items, the four documents and the Premium plan.
+- [x] With a decision posted through the API for a claim over $1,000, the view says the payment is waiting for sign-off; choosing Dana Whitfield and signing off shows the claim as decided and paid.
+- [x] With a real key, clicking "Run the agent" on a waiting claim shows steps appearing as the agent works, then its decision, with no page reload.
+- [x] `npm run check:ts` passes.
 
 ## Phase 6: end-to-end tests and handover
 

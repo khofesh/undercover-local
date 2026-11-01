@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { stubFetch, summary } from "./testing";
+import { claim, stubFetch, summary } from "./testing";
 
 afterEach(() => {
   cleanup();
@@ -50,8 +50,10 @@ it("shows an error when the instructions cannot load", async () => {
 });
 
 it("opens a claim", async () => {
-  stubFetch({ "GET /api/claims": [] });
+  stubFetch({ "GET /api/claims": [], "GET /api/claims/CLM-1001": claim() });
   render(<App />);
   await go("#/claims/CLM-1001");
-  expect(await screen.findByText("CLM-1001")).toBeDefined();
+  expect(
+    await screen.findByRole("heading", { name: "CLM-1001" }),
+  ).toBeDefined();
 });
