@@ -163,5 +163,5 @@ Add Playwright tests for the main journeys, using a fresh database for the test 
   - [x] sign off a claim over the limit and see it paid;
   - [x] show the instructions read-only.
 - [x] `docs/STATUS.md` describes the backend, agent and dashboard, how to start them, how to run the agent from the command line and the dashboard, and how to reset the database.
-- [ ] A live run of `uv run -m agent --all` on a fresh database decides every claim, and claims over $1,000 end `awaiting_signoff` with no payment (a few cents with the default model; free with `MODEL_NAME=openrouter/free`, though slower and less accurate).
-- [ ] `npm run check` passes in full.
+- [x] A live run of `uv run -m agent --all` on a fresh database decides every claim, and claims over $1,000 end `awaiting_signoff` with no payment (a few cents with the default model; free with `MODEL_NAME=openrouter/free`, though slower and less accurate).
+- [x] `npm run check` passes in full.
