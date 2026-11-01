@@ -90,15 +90,15 @@ As the spec says: the claims manual, sign-in, real payments and messages to cust
 
 Build `backend/db.py` (schema, connection, seeding from `data/`) and the read operations: `list_claims`, `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `get_instructions` and `list_handlers`. Add `backend/instructions.md` with a first version of the agent's instructions. Use Pydantic models for responses.
 
-- [ ] `uv run pytest -q backend` passes, with tests for each operation using a temporary database.
-- [ ] On first start the database is seeded with 25 claims, all `waiting`, and 50 policies; a second start doesn't seed again.
-- [ ] `curl localhost:8000/api/claims` returns 25 claims, and `curl localhost:8000/api/claims/CLM-1001` returns Maya Patel's trip delay with its four documents.
-- [ ] `curl localhost:8000/api/policies/POL-2001` includes the Premium limits, such as a trip delay maximum of 800.
-- [ ] `get_claim_history` for `CUS-3001` returns `CLM-0412` and no email, phone, address or date of birth.
-- [ ] Unknown ids return 404.
-- [ ] A test asserts that no seeding code reads `data/evals/` or `data/security/`, and no claim id from those folders is in the database.
-- [ ] Every route in `app.openapi()` has an `operationId` and a summary, and no request parameter or body field is optional (checked by a test).
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q backend` passes, with tests for each operation using a temporary database.
+- [x] On first start the database is seeded with 25 claims, all `waiting`, and 50 policies; a second start doesn't seed again.
+- [x] `curl localhost:8000/api/claims` returns 25 claims, and `curl localhost:8000/api/claims/CLM-1001` returns Maya Patel's trip delay with its four documents.
+- [x] `curl localhost:8000/api/policies/POL-2001` includes the Premium limits, such as a trip delay maximum of 800.
+- [x] `get_claim_history` for `CUS-3001` returns `CLM-0412` and no email, phone, address or date of birth.
+- [x] Unknown ids return 404.
+- [x] A test asserts that no seeding code reads `data/evals/` or `data/security/`, and no claim id from those folders is in the database.
+- [x] Every route in `app.openapi()` has an `operationId` and a summary, and no request parameter or body field is optional (checked by a test).
+- [x] `npm run check:python` passes.
 
 ## Phase 2: the claim workflow and the payment rules
 
