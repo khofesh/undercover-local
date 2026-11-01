@@ -52,5 +52,8 @@
   "allowScripts": {
     "lefthook": false,
     "fsevents": false
+  },
+  "overrides": {
+    "minimatch": "^11.0.1"
   }
 }
