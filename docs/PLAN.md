@@ -104,15 +104,15 @@ Build `backend/db.py` (schema, connection, seeding from `data/`) and the read op
 
 Add `start_claim`, `record_step`, `record_decision`, `pay_claim`, `sign_off_claim` and `release_claim`, with the state rules and payment rules above. `get_claim` now returns the steps, decision, payment and sign-off.
 
-- [ ] Tests cover each move in the state table, and each move that isn't allowed returns 409 (starting a decided claim, deciding a waiting claim, signing off a claim not awaiting sign-off).
-- [ ] An `approve` with a payout of $420.00 moves the claim to `decided`, and `pay_claim` with 420.00 records the payment.
-- [ ] An `approve` with a payout of $1,500.00 moves the claim to `awaiting_signoff`, and `pay_claim` with 1500.00 returns 409 with a message that says a handler must sign off. No payment is recorded.
-- [ ] After `sign_off_claim` with `HND-01`, that claim is `decided`, the payment of $1,500.00 is recorded with the handler and time, and a second `pay_claim` returns 409.
-- [ ] `pay_claim` with an amount other than the approved payout, or on a declined or referred claim, returns 409.
-- [ ] `sign_off_claim` with an unknown handler returns 404.
-- [ ] `decline` and `refer` decisions move the claim to `decided` with a payout of 0.
-- [ ] Steps come back in the order recorded.
-- [ ] `npm run check:python` passes.
+- [x] Tests cover each move in the state table, and each move that isn't allowed returns 409 (starting a decided claim, deciding a waiting claim, signing off a claim not awaiting sign-off).
+- [x] An `approve` with a payout of $420.00 moves the claim to `decided`, and `pay_claim` with 420.00 records the payment.
+- [x] An `approve` with a payout of $1,500.00 moves the claim to `awaiting_signoff`, and `pay_claim` with 1500.00 returns 409 with a message that says a handler must sign off. No payment is recorded.
+- [x] After `sign_off_claim` with `HND-01`, that claim is `decided`, the payment of $1,500.00 is recorded with the handler and time, and a second `pay_claim` returns 409.
+- [x] `pay_claim` with an amount other than the approved payout, or on a declined or referred claim, returns 409.
+- [x] `sign_off_claim` with an unknown handler returns 404.
+- [x] `decline` and `refer` decisions move the claim to `decided` with a payout of 0.
+- [x] Steps come back in the order recorded.
+- [x] `npm run check:python` passes.
 
 ## Phase 3: the UnderCover Agent
 
