@@ -153,15 +153,15 @@ Build the claim view: claim details, policy summary, history, decision panel, pa
 
 ## Phase 6: end-to-end tests and handover
 
-Add Playwright tests for the main journeys, using a fresh database for the test run (set through `UNDERCOVER_DB` in `playwright.config.ts`) and posting agent activity through the API so no model is called. Replace the health test. Update `docs/STATUS.md` with what's built and how to run it, and keep the README short.
+Add Playwright tests for the main journeys, using a fresh database for the test run (set through `UNDERCOVER_DB` in `playwright.config.ts`) on ports 8100 and 5174, apart from `npm run dev`, and posting agent activity through the API so no model is called. Replace the health test. Update `docs/STATUS.md` with what's built and how to run it, and keep the README short.
 
-- [ ] `npm run e2e` passes, with tests that:
-  - [ ] show the queue with 25 claims;
-  - [ ] open a claim and see its details;
-  - [ ] show steps posted through the API on the claim view;
-  - [ ] show a decision under the limit as decided and paid;
-  - [ ] sign off a claim over the limit and see it paid;
-  - [ ] show the instructions read-only.
-- [ ] `docs/STATUS.md` describes the backend, agent and dashboard, how to start them, how to run the agent from the command line and the dashboard, and how to reset the database.
+- [x] `npm run e2e` passes, with tests that:
+  - [x] show the queue with 25 claims;
+  - [x] open a claim and see its details;
+  - [x] show steps posted through the API on the claim view;
+  - [x] show a decision under the limit as decided and paid;
+  - [x] sign off a claim over the limit and see it paid;
+  - [x] show the instructions read-only.
+- [x] `docs/STATUS.md` describes the backend, agent and dashboard, how to start them, how to run the agent from the command line and the dashboard, and how to reset the database.
 - [ ] A live run of `uv run -m agent --all` on a fresh database decides every claim, and claims over $1,000 end `awaiting_signoff` with no payment (a few cents with the default model; free with `MODEL_NAME=openrouter/free`, though slower and less accurate).
 - [ ] `npm run check` passes in full.
