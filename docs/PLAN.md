@@ -118,18 +118,18 @@ Add `start_claim`, `record_step`, `record_decision`, `pay_claim`, `sign_off_clai
 
 Rewrite `agent/main.py`: the tools over the API, instructions fetched from the backend, the streaming runner that records steps, the error path that releases the claim, and an `agent/__main__.py` for the command line. Add `run_agent`, which starts `agent.run` in a background task with a new thread id.
 
-- [ ] `uv run pytest -q agent` passes, with stub-model tests that run against the real backend through `TestClient`:
-  - [ ] a claim approved under the limit ends `decided` and paid;
-  - [ ] a claim approved over the limit ends `awaiting_signoff`, the stub's `pay_claim` call gets the refusal back as the tool result, and no payment is recorded;
-  - [ ] a declined claim ends `decided` with no payment;
-  - [ ] every tool call and result appears as a step, in order;
-  - [ ] a model error leaves an error step and returns the claim to `waiting`.
-- [ ] A test checks that the agent fetches its system prompt from `get_instructions` (changing the served text changes what the stub receives).
-- [ ] A test checks that nothing in `agent/` refers to `data/`.
-- [ ] `run_agent` returns 202 at once and the claim moves to `in_progress` (tested with the agent's `run` replaced by a stub).
-- [ ] The model is `openai/gpt-6-luna` at low effort, or `MODEL_NAME` when set (the existing test still passes).
-- [ ] With the backend running and a key in `.env`, `uv run -m agent CLM-1001` decides the claim, and `curl localhost:8000/api/claims/CLM-1001` shows the decision, a reason of two or three sentences, a policy section and the steps. This is the one check that calls a real model, and costs a cent or two.
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q agent` passes, with stub-model tests that run against the real backend through `TestClient`:
+  - [x] a claim approved under the limit ends `decided` and paid;
+  - [x] a claim approved over the limit ends `awaiting_signoff`, the stub's `pay_claim` call gets the refusal back as the tool result, and no payment is recorded;
+  - [x] a declined claim ends `decided` with no payment;
+  - [x] every tool call and result appears as a step, in order;
+  - [x] a model error leaves an error step and returns the claim to `waiting`.
+- [x] A test checks that the agent fetches its system prompt from `get_instructions` (changing the served text changes what the stub receives).
+- [x] A test checks that nothing in `agent/` refers to `data/`.
+- [x] `run_agent` returns 202 at once and the claim moves to `in_progress` (tested with the agent's `run` replaced by a stub).
+- [x] The model is `openai/gpt-6-luna` at low effort, or `MODEL_NAME` when set (the existing test still passes).
+- [x] With the backend running and a key in `.env`, `uv run -m agent CLM-1001` decides the claim, and `curl localhost:8000/api/claims/CLM-1001` shows the decision, a reason of two or three sentences, a policy section and the steps. This is the one check that calls a real model, and costs a cent or two.
+- [x] `npm run check:python` passes.
 
 ## Phase 4: the dashboard shell and the queue
 

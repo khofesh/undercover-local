@@ -2,12 +2,14 @@
 
 import json
 import sqlite3
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 
+from agent import main as agent
 from backend import db
 from backend.models import (
     Claim,
@@ -260,3 +262,12 @@ def sign_off_claim(claim_id: str, signoff: SignOffIn, conn: Conn) -> Claim:
     record_payment(conn, claim_id, payout)
     set_status(conn, claim_id, "decided")
     return claim_record(conn, claim_id)
+
+
+@app.post("/api/claims/{claim_id}/run", operation_id="run_agent", status_code=202)
+def run_agent(claim_id: str, tasks: BackgroundTasks, conn: Conn) -> dict[str, str]:
+    """Start the UnderCover Agent on a waiting claim."""
+    require_status(conn, claim_id, "waiting")
+    thread_id = f"{claim_id}-{uuid.uuid4().hex[:8]}"
+    tasks.add_task(agent.run, claim_id, thread_id)
+    return {"thread_id": thread_id}
