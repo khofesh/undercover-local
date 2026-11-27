@@ -158,8 +158,8 @@ Add the "Current run" panel to the queue page, the "Sections read" panel and att
 
 Update `docs/SPEC.md` (the manual is now used, looked up by section; it leaves "Not for now"), `docs/TECH_STACK.md` (the two agents, the default model, no other agent framework) and `docs/STATUS.md` (what's built and the new commands). Then the live run.
 
-- [ ] After reseeding, with `npm run dev` running, `uv run -m agent --limit 5` works five claims on its own, writes a to-do list, and finishes with a short summary for the handlers.
-- [ ] During that run, the queue page shows the to-do list filling in and being ticked off (screenshots taken during the run), and each worked claim's page shows its steps and the sections it read.
-- [ ] After the run, exactly five claims have left `waiting` (or a claim that failed twice is referred), and the other twenty are still `waiting`; any approval over $1,000 is `awaiting_signoff` with no payment.
-- [ ] `docs/SPEC.md`, `docs/TECH_STACK.md` and `docs/STATUS.md` describe the product as it now is, including `uv run -m agent`, `--limit` and a claim id.
-- [ ] `npm run check` passes in full.
+- [x] After reseeding, with `npm run dev` running, `uv run -m agent --limit 5` works five claims on its own, writes a to-do list, and finishes with a short summary for the handlers.
+- [x] During that run, the queue page shows the to-do list filling in and being ticked off (screenshots taken during the run), and each worked claim's page shows its steps and the sections it read.
+- [x] After the run, exactly five claims have left `waiting` (or a claim that failed twice is referred), and the other twenty are still `waiting`; any approval over $1,000 is `awaiting_signoff` with no payment.
+- [x] `docs/SPEC.md`, `docs/TECH_STACK.md` and `docs/STATUS.md` describe the product as it now is, including `uv run -m agent`, `--limit` and a claim id.
+- [x] `npm run check` passes in full.
