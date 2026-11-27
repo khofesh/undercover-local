@@ -118,17 +118,17 @@ Add the `runs` and `todos` tables and `start_run`, `get_current_run`, `update_to
 
 Move the claim agent to `agent/claim.py` with the section tools, `reading` steps, `ModelRetryMiddleware`, `ModelCallLimitMiddleware`, a timeout on the model client, the new default model and the release-by-caller behavior. Write `claim.md` in full from the wording and the manual.
 
-- [ ] `uv run pytest -q agent` passes, with stub-model tests against the real backend:
-  - [ ] the pilot's tests still pass in their new form: approve and pay, over the limit held, decline, every step recorded in order, instructions from the backend;
-  - [ ] a `read_section` call records a `reading` step naming the document and the section, such as "Claims manual: 9. Repeat claims";
-  - [ ] a model that fails once and then succeeds still decides the claim (the retry middleware);
-  - [ ] a model that keeps calling tools is stopped by the call limit, and the run raises;
-  - [ ] finishing without a decision raises.
-- [ ] The default model is `deepseek/deepseek-v4.1-flash` at low effort, and `MODEL_NAME` overrides it (tested).
-- [ ] The claim agent has no `get_policy_wording` tool (tested).
-- [ ] `claim.md` is written from the wording and the manual; nothing in `agent/` or `backend/` refers to `data/evals` (tested, as now).
-- [ ] With the backend running on a reseeded database and a key in `.env`, `uv run -m agent CLM-1001` decides the claim, and its steps show `list_sections` and `read_section` calls and `reading` steps, not a call for the whole wording.
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q agent` passes, with stub-model tests against the real backend:
+  - [x] the pilot's tests still pass in their new form: approve and pay, over the limit held, decline, every step recorded in order, instructions from the backend;
+  - [x] a `read_section` call records a `reading` step naming the document and the section, such as "Claims manual: 9. Repeat claims";
+  - [x] a model that fails once and then succeeds still decides the claim (the retry middleware);
+  - [x] a model that keeps calling tools is stopped by the call limit, and the run raises;
+  - [x] finishing without a decision raises.
+- [x] The default model is `deepseek/deepseek-v4.1-flash` at low effort, and `MODEL_NAME` overrides it (tested).
+- [x] The claim agent has no `get_policy_wording` tool (tested).
+- [x] `claim.md` is written from the wording and the manual; nothing in `agent/` or `backend/` refers to `data/evals` (tested, as now).
+- [x] With the backend running on a reseeded database and a key in `.env`, `uv run -m agent CLM-1001` decides the claim, and its steps show `list_sections` and `read_section` calls and `reading` steps, not a call for the whole wording.
+- [x] `npm run check:python` passes.
 
 ## Phase 4: the queue agent
 

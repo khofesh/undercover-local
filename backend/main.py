@@ -9,7 +9,7 @@ from typing import Annotated, Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 
-from agent import main as agent
+from agent import claim
 from backend import db
 from backend.models import (
     Claim,
@@ -397,5 +397,5 @@ def run_agent(claim_id: str, tasks: BackgroundTasks, conn: Conn) -> dict[str, st
     """Start the UnderCover Agent on a waiting claim."""
     require_status(conn, claim_id, "waiting")
     thread_id = f"{claim_id}-{uuid.uuid4().hex[:8]}"
-    tasks.add_task(agent.run, claim_id, thread_id)
+    tasks.add_task(claim.run_and_release, claim_id, thread_id)
     return {"thread_id": thread_id}
