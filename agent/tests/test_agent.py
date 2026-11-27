@@ -254,3 +254,30 @@ def test_cli_one_claim_failure(monkeypatch, capsys):
     cli.main(["CLM-1001"])
     assert released[0][0] == "CLM-1001"
     assert "CLM-1001: failed: model unavailable" in capsys.readouterr().out
+
+
+def test_cli_runs_the_queue(monkeypatch, capsys):
+    claims = [
+        {"claim_id": "CLM-1001", "status": "waiting"},
+        {"claim_id": "CLM-1002", "status": "waiting"},
+    ]
+    monkeypatch.setattr(cli, "call", lambda *args: claims)
+    monkeypatch.setattr(cli, "run_queue", lambda limit, thread: f"Worked {limit}.")
+    cli.main([])
+    assert capsys.readouterr().out == "Worked 2.\n"
+
+
+def test_cli_limit(monkeypatch, capsys):
+    claims = [{"claim_id": "CLM-1001", "status": "waiting"}]
+    monkeypatch.setattr(cli, "call", lambda *args: claims)
+    monkeypatch.setattr(cli, "run_queue", lambda limit, thread: f"Worked {limit}.")
+    cli.main(["--limit", "1"])
+    assert capsys.readouterr().out == "Worked 1.\n"
+
+
+def test_cli_help(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    output = capsys.readouterr().out
+    assert "claim_id" in output
+    assert "--limit" in output

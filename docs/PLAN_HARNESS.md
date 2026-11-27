@@ -134,16 +134,16 @@ Move the claim agent to `agent/claim.py` with the section tools, `reading` steps
 
 Build `agent/queue.py`: `run_queue` with `list_waiting_claims`, `write_todos` and `work_claim`, the cap, failure handling, the missed-claims middleware and the summary. Write `queue.md` in full. Update `agent/__main__.py` for `uv run -m agent`, `--limit` and a claim id.
 
-- [ ] `uv run pytest -q agent` passes, with stub-model tests for each behavior the brief names:
-  - [ ] **the to-do list is stored**: the queue agent's `write_todos` calls show up in `get_current_run`, in order, with their statuses;
-  - [ ] **the cap**: a run with a limit of 2 works two claims, `work_claim` refuses a third with a message about the cap, and the other 23 stay `waiting`;
-  - [ ] **a failed claim doesn't stop the run**: with a claim agent that fails on one claim, the next claim is still worked and decided;
-  - [ ] **a failed claim is tried again**: the failed claim goes back to `waiting` with `attempts` 1, and a second `work_claim` on it in the same run decides it;
-  - [ ] **two failures go to a handler**: a claim that fails twice ends `decided` as `refer`, `work_claim` reports it as left for a handler, and nothing is paid;
-  - [ ] **the missed-claims check**: a queue agent that tries to finish after one claim with a limit of 2 is sent back with the list of waiting claims, and after it works the second claim the run finishes; a queue agent that keeps trying to finish is let go after two reminders;
-  - [ ] the queue agent's last reply is saved as the run's summary, and an error in the queue agent itself finishes the run with the error and leaves no claim `in_progress`.
-- [ ] `uv run -m agent --help` shows the claim id and `--limit`.
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q agent` passes, with stub-model tests for each behavior the brief names:
+  - [x] **the to-do list is stored**: the queue agent's `write_todos` calls show up in `get_current_run`, in order, with their statuses;
+  - [x] **the cap**: a run with a limit of 2 works two claims, `work_claim` refuses a third with a message about the cap, and the other 23 stay `waiting`;
+  - [x] **a failed claim doesn't stop the run**: with a claim agent that fails on one claim, the next claim is still worked and decided;
+  - [x] **a failed claim is tried again**: the failed claim goes back to `waiting` with `attempts` 1, and a second `work_claim` on it in the same run decides it;
+  - [x] **two failures go to a handler**: a claim that fails twice ends `decided` as `refer`, `work_claim` reports it as left for a handler, and nothing is paid;
+  - [x] **the missed-claims check**: a queue agent that tries to finish after one claim with a limit of 2 is sent back with the list of waiting claims, and after it works the second claim the run finishes; a queue agent that keeps trying to finish is let go after two reminders;
+  - [x] the queue agent's last reply is saved as the run's summary, and an error in the queue agent itself finishes the run with the error and leaves no claim `in_progress`.
+- [x] `uv run -m agent --help` shows the claim id and `--limit`.
+- [x] `npm run check:python` passes.
 
 ## Phase 5: the dashboard
 
