@@ -26,6 +26,49 @@ While about $10 of API spend would be typical for this course, there are free al
 
 Just ask your coding agent (Cursor, Claude Code, etc.). I've equipped it with full knowledge of the course, the labs and this project, and it can help!
 
+## Running the application
+
+The product is built from Week 1 Day 3 onwards. On the build in your working tree, from the repo root:
+
+1. Install everything once:
+
+   ```bash
+   uv sync
+   npm install
+   ```
+
+2. Put your OpenRouter key in a `.env` file at the repo root:
+
+   ```
+   OPENROUTER_API_KEY=your-key-here
+   ```
+
+3. Start the backend and dashboard:
+
+   ```bash
+   npm run dev
+   ```
+
+   Open http://localhost:5173. The backend runs at http://localhost:8000.
+
+4. In a second terminal, with the backend still running, run the agent:
+
+   ```bash
+   uv run -m agent --limit 5     # a run capped at five claims
+   uv run -m agent               # every waiting claim
+   uv run -m agent CLM-1001      # one claim
+   ```
+
+The database is `undercover.db` at the repo root, created and seeded on first start. To start from fresh data, stop `npm run dev` with `Ctrl+C`, delete `undercover.db`, and start it again.
+
+Run every check with:
+
+```bash
+npm run check
+```
+
+`docs/STATUS.md` on your branch has the exact commands for that build.
+
 ## Sharing your work
 
 I'd love to see what you build! Please share it with a pull request to `community_contributions`. The steps for that, and for pulling the latest code, are in [guides/for_agents/AGENT_GIT_GUIDE.md](guides/for_agents/AGENT_GIT_GUIDE.md), and your coding agent can take you through them.
