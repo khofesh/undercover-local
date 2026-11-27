@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Claim, ClaimSummary } from "./api";
+import type { Claim, ClaimSummary, Run } from "./api";
 
 export type Routes = Record<string, unknown>;
 
@@ -27,8 +27,21 @@ export function summary(overrides: Partial<ClaimSummary> = {}): ClaimSummary {
     submitted_on: "2026-06-24",
     amount_claimed: 420,
     status: "waiting",
+    attempts: 0,
     decision: null,
     payout: null,
+    ...overrides,
+  };
+}
+
+export function run(overrides: Partial<Run> = {}): Run {
+  return {
+    run_id: "RUN-1",
+    limit: 5,
+    started_at: "2026-11-27 10:00:00",
+    finished_at: null,
+    summary: null,
+    todos: [],
     ...overrides,
   };
 }
@@ -49,6 +62,7 @@ export function claim(overrides: Partial<Claim> = {}): Claim {
       { description: "Dinner and breakfast", category: "meals", amount: 95 },
     ],
     amount_claimed: 340,
+    attempts: 0,
     documents: [
       {
         name: "Hotel receipt",

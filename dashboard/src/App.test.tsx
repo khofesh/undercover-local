@@ -23,15 +23,28 @@ it("shows the queue by default", async () => {
   expect(await screen.findByText("Claims queue")).toBeDefined();
 });
 
-it("shows the instructions read only", async () => {
+it("shows the instructions for the queue and a claim, read only", async () => {
   stubFetch({
     "GET /api/claims": [],
-    "GET /api/instructions": { text: "You are the UnderCover Agent." },
+    "GET /api/instructions": {
+      queue: "You are running the claims queue.",
+      claim: "You are working one claim.",
+    },
   });
   render(<App />);
   await go("#/instructions");
-  const text = await screen.findByText("You are the UnderCover Agent.");
-  expect(text.tagName).toBe("PRE");
+  expect(
+    screen.getByRole("heading", { name: "Running the queue" }),
+  ).toBeDefined();
+  expect(
+    screen.getByRole("heading", { name: "Working a claim" }),
+  ).toBeDefined();
+  const queue = await screen.findByLabelText("Queue instructions");
+  expect(queue.tagName).toBe("PRE");
+  expect(queue.textContent).toBe("You are running the claims queue.");
+  expect(screen.getByLabelText("Claim instructions").textContent).toBe(
+    "You are working one claim.",
+  );
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(
     screen

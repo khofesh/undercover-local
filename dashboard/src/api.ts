@@ -1,6 +1,8 @@
 export type Status = "waiting" | "in_progress" | "awaiting_signoff" | "decided";
 export type DecisionKind = "approve" | "decline" | "refer";
-export type StepKind = "tool_call" | "tool_result" | "message" | "error";
+export type StepKind =
+  "tool_call" | "tool_result" | "message" | "reading" | "error";
+export type TodoStatus = "pending" | "in_progress" | "done" | "handler";
 
 export interface ClaimSummary {
   claim_id: string;
@@ -9,6 +11,7 @@ export interface ClaimSummary {
   submitted_on: string;
   amount_claimed: number;
   status: Status;
+  attempts: number;
   decision: DecisionKind | null;
   payout: number | null;
 }
@@ -64,10 +67,30 @@ export interface Claim {
   amount_claimed: number;
   documents: ClaimDocument[];
   status: Status;
+  attempts: number;
   decision: Decision | null;
   steps: Step[];
   payment: Payment | null;
   signoff: SignOff | null;
+}
+
+export interface Todo {
+  task: string;
+  status: TodoStatus;
+}
+
+export interface Run {
+  run_id: string;
+  limit: number;
+  started_at: string;
+  finished_at: string | null;
+  summary: string | null;
+  todos: Todo[];
+}
+
+export interface Instructions {
+  queue: string;
+  claim: string;
 }
 
 export interface Plan {
@@ -112,8 +135,7 @@ export interface Handler {
   can_approve_over_limit: boolean;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+async function parse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = (await response.json()) as { detail?: string };
     throw new Error(
@@ -121,6 +143,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
   return (await response.json()) as T;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return parse<T>(await fetch(path, init));
+}
+
+async function requestIfFound<T>(path: string): Promise<T | null> {
+  const response = await fetch(path);
+  return response.status === 404 ? null : parse<T>(response);
 }
 
 function post<T>(path: string, body?: object): Promise<T> {
@@ -137,7 +168,8 @@ export const api = {
   getPolicy: (id: string) => request<Policy>(`/api/policies/${id}`),
   getClaimHistory: (id: string) =>
     request<PreviousClaim[]>(`/api/customers/${id}/claims`),
-  getInstructions: () => request<{ text: string }>("/api/instructions"),
+  getCurrentRun: () => requestIfFound<Run>("/api/runs/current"),
+  getInstructions: () => request<Instructions>("/api/instructions"),
   listHandlers: () => request<Handler[]>("/api/handlers"),
   runAgent: (id: string) =>
     post<{ thread_id: string }>(`/api/claims/${id}/run`),

@@ -149,10 +149,10 @@ Build `agent/queue.py`: `run_queue` with `list_waiting_claims`, `write_todos` an
 
 Add the "Current run" panel to the queue page, the "Sections read" panel and attempts to the claim page, and both sets of instructions to the instructions page. Update the types in `dashboard/src/api.ts`, with no `any`. Add Playwright tests that post a run and to-dos through the API.
 
-- [ ] vitest tests pass for: the run panel (no run yet; a run with to-dos in each of the four statuses; a finished run with its summary), the sections read panel, attempts on the claim page, and the two instructions sections.
-- [ ] `npm run e2e` passes, with new tests that post a run and to-dos through the API and see them on the queue page, update a to-do and see it change without a reload, post a `reading` step and see it under "Sections read", and see both sets of instructions.
-- [ ] In the browser (checked with a Playwright script and screenshots, as in the pilot), the run panel and its chips follow `docs/BRAND.md` in light and dark mode.
-- [ ] `npm run check:ts` passes.
+- [x] vitest tests pass for: the run panel (no run yet; a run with to-dos in each of the four statuses; a finished run with its summary), the sections read panel, attempts on the claim page, and the two instructions sections.
+- [x] `npm run e2e` passes, with new tests that post a run and to-dos through the API and see them on the queue page, update a to-do and see it change without a reload, post a `reading` step and see it under "Sections read", and see both sets of instructions.
+- [x] In the browser (checked with a Playwright script and screenshots, as in the pilot), the run panel and its chips follow `docs/BRAND.md` in light and dark mode.
+- [x] `npm run check:ts` passes.
 
 ## Phase 6: the live run and the documents
 

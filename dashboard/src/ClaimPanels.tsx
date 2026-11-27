@@ -18,6 +18,12 @@ export function Details({ claim }: Readonly<{ claim: Claim }>) {
         </dd>
         <dt>Submitted</dt>
         <dd className="mono">{claim.submitted_on}</dd>
+        {claim.attempts > 0 && (
+          <>
+            <dt>Attempts</dt>
+            <dd aria-label="Attempts">{claim.attempts}</dd>
+          </>
+        )}
       </dl>
       <h3>Items claimed</h3>
       <table>
@@ -213,8 +219,27 @@ const STEP_LABELS: Record<Step["kind"], string> = {
   tool_call: "Calls",
   tool_result: "Result",
   message: "Agent",
+  reading: "Reading",
   error: "Error",
 };
+
+export function SectionsPanel({ claim }: Readonly<{ claim: Claim }>) {
+  const readings = claim.steps.filter((step) => step.kind === "reading");
+  return (
+    <section className="panel">
+      <h2>Sections read</h2>
+      {readings.length === 0 ? (
+        <p className="muted">No sections read yet</p>
+      ) : (
+        <ul className="sections" aria-label="Sections read">
+          {readings.map((step, index) => (
+            <li key={index}>{step.text}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 export function StepsPanel({ claim }: Readonly<{ claim: Claim }>) {
   return (

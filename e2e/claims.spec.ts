@@ -87,11 +87,85 @@ test("a payout over the limit waits for a handler's sign-off", async ({
   await expect(page.getByText(/^Paid \$2,000\.00/)).toBeVisible();
 });
 
-test("the instructions are read only", async ({ page }) => {
+test("a run and its to-dos show on the queue", async ({ page, request }) => {
+  const response = await request.post("/api/runs", { data: { limit: 3 } });
+  expect(response.ok()).toBe(true);
+  const run = (await response.json()) as { run_id: string };
+  const saved = await request.put(`/api/runs/${run.run_id}/todos`, {
+    data: {
+      todos: [
+        { task: "Work CLM-1001", status: "in_progress" },
+        { task: "Write the summary", status: "pending" },
+      ],
+    },
+  });
+  expect(saved.ok()).toBe(true);
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Current run" }),
+  ).toBeVisible();
+  await expect(page.getByText("3 claims")).toBeVisible();
+  const todos = page.getByLabel("Run to-dos");
+  await expect(todos.getByText("Work CLM-1001")).toBeVisible();
+  await expect(todos.getByText("In progress")).toBeVisible();
+  await expect(todos.getByText("Write the summary")).toBeVisible();
+  await expect(todos.getByText("To do")).toBeVisible();
+});
+
+test("a to-do update appears without a reload", async ({ page, request }) => {
+  const response = await request.post("/api/runs", { data: { limit: 1 } });
+  const run = (await response.json()) as { run_id: string };
+  await request.put(`/api/runs/${run.run_id}/todos`, {
+    data: { todos: [{ task: "Work CLM-1002", status: "pending" }] },
+  });
+
+  await page.goto("/");
+  const todos = page.getByLabel("Run to-dos");
+  await expect(todos.getByText("Work CLM-1002")).toBeVisible();
+  await expect(todos.getByText("To do")).toBeVisible();
+
+  await request.put(`/api/runs/${run.run_id}/todos`, {
+    data: { todos: [{ task: "Work CLM-1002", status: "done" }] },
+  });
+  await expect(todos.getByText("Done")).toBeVisible({ timeout: 6000 });
+});
+
+test("a reading step shows under the sections read", async ({
+  page,
+  request,
+}) => {
+  await request.post("/api/claims/CLM-1010/start");
+  await request.post("/api/claims/CLM-1010/steps", {
+    data: { kind: "reading", text: "Claims manual: 9. Repeat claims" },
+  });
+  await page.goto("/#/claims/CLM-1010");
+  await expect(
+    page.getByRole("heading", { name: "Sections read" }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByLabel("Sections read")
+      .getByText("Claims manual: 9. Repeat claims"),
+  ).toBeVisible();
+});
+
+test("the instructions for the queue and a claim are read only", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Instructions" }).click();
-  await expect(page.getByLabel("Agent instructions")).toContainText(
-    "You are the UnderCover Agent",
+  await expect(
+    page.getByRole("heading", { name: "Running the queue" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Working a claim" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Queue instructions")).toContainText(
+    "running the claims queue",
+  );
+  await expect(page.getByLabel("Claim instructions")).toContainText(
+    "work one claim at a time",
   );
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });

@@ -11,8 +11,13 @@ export function Instructions() {
       <p className="muted">
         Read only. These are the instructions the UnderCover Agent works from.
       </p>
-      <pre className="instructions" aria-label="Agent instructions">
-        {data?.text ?? "Loading"}
+      <h3>Running the queue</h3>
+      <pre className="instructions" aria-label="Queue instructions">
+        {data?.queue ?? "Loading"}
+      </pre>
+      <h3>Working a claim</h3>
+      <pre className="instructions" aria-label="Claim instructions">
+        {data?.claim ?? "Loading"}
       </pre>
     </section>
   );

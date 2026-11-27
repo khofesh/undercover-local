@@ -1,6 +1,7 @@
 import { api, type Status } from "./api";
 import { DECISION_LABELS, STATUS_LABELS, label, money } from "./format";
 import { useData } from "./hooks";
+import { RunPanel } from "./RunPanel";
 import { StatusChip } from "./StatusChip";
 
 const STATES: Status[] = [
@@ -12,12 +13,14 @@ const STATES: Status[] = [
 
 export function Queue() {
   const { data: claims, error } = useData(api.listClaims, 3000);
+  const { data: run } = useData(api.getCurrentRun, 3000);
 
   if (error) return <p className="alert">{error}</p>;
   if (!claims) return <p className="muted">Loading the queue</p>;
 
   return (
     <>
+      <RunPanel run={run} />
       <div className="tiles">
         {STATES.map((state) => (
           <div className="tile" key={state}>

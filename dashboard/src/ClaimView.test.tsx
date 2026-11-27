@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Claim } from "./api";
@@ -133,6 +134,31 @@ it("shows the agent's steps and polls until it decides", async () => {
   ).toBeDefined();
   expect(screen.getByText("Section 5, Baggage")).toBeDefined();
   expect(screen.getAllByText("$420.00")).toHaveLength(2);
+});
+
+it("shows the sections read and the number of attempts", async () => {
+  stubFetch(
+    routes(
+      claim({
+        attempts: 2,
+        steps: [
+          {
+            kind: "reading",
+            text: "Claims manual: 9. Repeat claims",
+            created_at: "",
+          },
+        ],
+      }),
+    ),
+  );
+  render(<ClaimView claimId="CLM-1001" />);
+  expect(await screen.findByText("Sections read")).toBeDefined();
+  expect(
+    within(screen.getByLabelText("Sections read")).getByText(
+      "Claims manual: 9. Repeat claims",
+    ),
+  ).toBeDefined();
+  expect(screen.getByLabelText("Attempts").textContent).toBe("2");
 });
 
 it("signs off a payout over the limit", async () => {

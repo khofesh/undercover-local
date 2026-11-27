@@ -5,6 +5,7 @@ import {
   Details,
   HistoryPanel,
   PolicyPanel,
+  SectionsPanel,
   StepsPanel,
 } from "./ClaimPanels";
 import { useData } from "./hooks";
@@ -62,6 +63,7 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
         </div>
         <div>
           <DecisionPanel claim={claim} onChange={reload} />
+          <SectionsPanel claim={claim} />
           <StepsPanel claim={claim} />
           <PolicyPanel policyId={claim.policy_id} />
           <HistoryPanel customerId={claim.customer_id} />

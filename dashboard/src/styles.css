@@ -364,8 +364,67 @@ select {
 
 .instructions {
   white-space: pre-wrap;
-  margin: 0;
+  margin: 0 0 1rem;
   font-family: var(--sans);
+}
+
+.panel h3 {
+  margin-top: 1rem;
+}
+
+.run-meta {
+  margin-bottom: 0.75rem;
+}
+
+.todos,
+.sections {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.todos li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.todos .chip {
+  flex: none;
+}
+
+.chip-todo-pending {
+  background: var(--subtle);
+  color: var(--muted);
+}
+
+.chip-todo-in_progress {
+  background: var(--marigold);
+}
+
+.chip-todo-done {
+  background: var(--sea-green);
+}
+
+.chip-todo-handler {
+  background: var(--coral);
+}
+
+.sections li {
+  font-size: 0.9rem;
+}
+
+.run-summary {
+  margin-top: 1rem;
+}
+
+.run-summary p {
+  margin: 0.25rem 0 0;
+  font-family: var(--serif);
+  font-size: 1.1rem;
 }
 
 @media (max-width: 800px) {
