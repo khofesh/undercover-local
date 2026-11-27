@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Iterator
 from functools import cache
@@ -9,7 +10,12 @@ from pathlib import Path
 from typing import Any
 
 DATA = Path(__file__).parent.parent / "data"
-INSTRUCTIONS = Path(__file__).parent / "instructions.md"
+INSTRUCTIONS = Path(__file__).parent / "instructions"
+DOCUMENTS = {
+    "policy_wording": "policy_wording.md",
+    "claims_manual": "claims_manual.md",
+}
+SECTION = re.compile(r"^## (\d+)\. (.+)$", re.MULTILINE)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS claims (
@@ -17,6 +23,7 @@ CREATE TABLE IF NOT EXISTS claims (
     policy_id TEXT NOT NULL,
     customer_id TEXT NOT NULL,
     status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
     data TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -45,6 +52,20 @@ CREATE TABLE IF NOT EXISTS signoffs (
     claim_id TEXT PRIMARY KEY REFERENCES claims,
     handler_id TEXT NOT NULL,
     signed_off_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    claim_limit INTEGER NOT NULL,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    summary TEXT
+);
+CREATE TABLE IF NOT EXISTS todos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES runs,
+    position INTEGER NOT NULL,
+    task TEXT NOT NULL,
+    status TEXT NOT NULL
 );
 """
 
@@ -77,9 +98,36 @@ def policy_wording() -> str:
     return (DATA / "policy_wording.md").read_text(encoding="utf-8")
 
 
-def instructions() -> str:
-    """Return the agent's instructions."""
-    return INSTRUCTIONS.read_text(encoding="utf-8")
+def document(name: str) -> str:
+    """Return one document's markdown by name."""
+    return (DATA / DOCUMENTS[name]).read_text(encoding="utf-8")
+
+
+def sections(name: str) -> list[dict[str, str]]:
+    """Return a document's sections: each number and title."""
+    return [
+        {"section": match.group(1), "title": match.group(2)}
+        for match in SECTION.finditer(document(name))
+    ]
+
+
+def section(name: str, number: str) -> str:
+    """Return one section of a document as markdown."""
+    text = document(name)
+    matches = list(SECTION.finditer(text))
+    for index, match in enumerate(matches):
+        if match.group(1) == number:
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            return text[match.start() : end].strip() + "\n"
+    raise KeyError(number)
+
+
+def instructions() -> dict[str, str]:
+    """Return the queue and claim instructions."""
+    return {
+        name: (INSTRUCTIONS / f"{name}.md").read_text(encoding="utf-8")
+        for name in ("queue", "claim")
+    }
 
 
 def path() -> str:
@@ -126,7 +174,8 @@ def seed(conn: sqlite3.Connection) -> None:
         [(c["customer_id"], json.dumps(c)) for c in load("customers.json")],
     )
     conn.executemany(
-        "INSERT INTO claims VALUES (?, ?, ?, 'waiting', ?)",
+        "INSERT INTO claims (claim_id, policy_id, customer_id, status, data)"
+        " VALUES (?, ?, ?, 'waiting', ?)",
         [
             (c["claim_id"], c["policy_id"], c["customer_id"], json.dumps(c))
             for c in load("claims.json")

@@ -129,16 +129,15 @@ def record_step(claim_id: str, kind: str, text: str) -> None:
     call("POST", f"/api/claims/{claim_id}/steps", {"kind": kind, "text": text})
 
 
-def release(claim_id: str, reason: str) -> None:
-    """Record why a run failed and return the claim to the queue."""
-    record_step(claim_id, "error", reason)
-    call("POST", f"/api/claims/{claim_id}/release")
+def release(claim_id: str, reason: str) -> dict[str, Any]:
+    """Return a claim to the queue after a failed run, and return the claim."""
+    return call("POST", f"/api/claims/{claim_id}/release", {"reason": reason})
 
 
 def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
     """Run the agent on one claim and return its final reply."""
     call("POST", f"/api/claims/{claim_id}/start")
-    instructions = call("GET", "/api/instructions")["text"]
+    instructions = call("GET", "/api/instructions")["claim"]
     agent = create_agent(llm or model(), tools=TOOLS, system_prompt=instructions)
     reply = ""
     try:

@@ -16,12 +16,20 @@ from backend.models import (
     ClaimSummary,
     DecisionIn,
     Handler,
+    Instructions,
     PaymentIn,
     Policy,
     PreviousClaim,
+    ReleaseIn,
+    Run,
+    RunIn,
+    Section,
     SignOffIn,
     StepIn,
+    SummaryIn,
     Text,
+    Todo,
+    TodosIn,
 )
 
 
@@ -32,6 +40,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
+
+ATTEMPTS_BEFORE_REFERRAL = 2
 
 Conn = Annotated[sqlite3.Connection, Depends(db.connection)]
 
@@ -72,6 +82,7 @@ def claim_record(conn: sqlite3.Connection, claim_id: str) -> Claim:
         json.loads(row["data"])
         | {
             "status": row["status"],
+            "attempts": row["attempts"],
             "decision": dict(decision) if decision else None,
             "steps": [dict(s) for s in steps],
             "payment": dict(payment) if payment else None,
@@ -93,13 +104,18 @@ def health() -> dict[str, str]:
 def list_claims(conn: Conn) -> list[ClaimSummary]:
     """List the claims in the queue with where each one stands."""
     rows = conn.execute(
-        "SELECT c.data, c.status, d.decision, d.payout FROM claims c"
+        "SELECT c.data, c.status, c.attempts, d.decision, d.payout FROM claims c"
         " LEFT JOIN decisions d USING (claim_id) ORDER BY c.claim_id"
     ).fetchall()
     return [
         ClaimSummary.model_validate(
             json.loads(r["data"])
-            | {"status": r["status"], "decision": r["decision"], "payout": r["payout"]}
+            | {
+                "status": r["status"],
+                "attempts": r["attempts"],
+                "decision": r["decision"],
+                "payout": r["payout"],
+            }
         )
         for r in rows
     ]
@@ -142,16 +158,103 @@ def get_policy_wording() -> Text:
     return Text(text=db.policy_wording())
 
 
+@app.get(
+    "/api/documents/{document}/sections",
+    operation_id="list_sections",
+)
+def list_sections(document: str) -> list[Section]:
+    """List a document's sections, such as the claims manual's 14 sections."""
+    try:
+        return [Section.model_validate(s) for s in db.sections(document)]
+    except KeyError:
+        raise HTTPException(404, f"No document {document}") from None
+
+
+@app.get(
+    "/api/documents/{document}/sections/{section}",
+    operation_id="read_section",
+)
+def read_section(document: str, section: str) -> Text:
+    """Read one section of a document as markdown."""
+    try:
+        return Text(text=db.section(document, section))
+    except KeyError as error:
+        raise HTTPException(404, f"No section {error.args[0]} in {document}") from None
+
+
 @app.get("/api/instructions", operation_id="get_instructions")
-def get_instructions() -> Text:
-    """Get the UnderCover Agent's instructions."""
-    return Text(text=db.instructions())
+def get_instructions() -> Instructions:
+    """Get the agent's instructions for running the queue and for a claim."""
+    return Instructions.model_validate(db.instructions())
 
 
 @app.get("/api/handlers", operation_id="list_handlers")
 def list_handlers() -> list[Handler]:
     """List the claims handlers."""
     return [Handler.model_validate(h) for h in db.handlers()]
+
+
+def run_record(conn: sqlite3.Connection, run_id: str) -> Run:
+    """Assemble a run with its to-do list."""
+    row = find(conn, "runs", "run_id", run_id)
+    todos = conn.execute(
+        "SELECT task, status FROM todos WHERE run_id = ? ORDER BY position",
+        (run_id,),
+    ).fetchall()
+    return Run(
+        run_id=row["run_id"],
+        limit=row["claim_limit"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        summary=row["summary"],
+        todos=[Todo.model_validate(dict(todo)) for todo in todos],
+    )
+
+
+@app.post("/api/runs", operation_id="start_run")
+def start_run(run: RunIn, conn: Conn) -> Run:
+    """Start a run of the agent with a cap on the claims it may start."""
+    run_id = f"RUN-{uuid.uuid4().hex[:8]}"
+    conn.execute(
+        "INSERT INTO runs (run_id, claim_limit) VALUES (?, ?)",
+        (run_id, run.limit),
+    )
+    return run_record(conn, run_id)
+
+
+@app.get("/api/runs/current", operation_id="get_current_run")
+def get_current_run(conn: Conn) -> Run:
+    """Get the latest run, with its to-do list and summary."""
+    row = conn.execute("SELECT run_id FROM runs ORDER BY rowid DESC LIMIT 1").fetchone()
+    if row is None:
+        raise HTTPException(404, "No run yet")
+    return run_record(conn, row["run_id"])
+
+
+@app.put("/api/runs/{run_id}/todos", operation_id="update_todos")
+def update_todos(run_id: str, todos: TodosIn, conn: Conn) -> Run:
+    """Replace the run's to-do list, in order."""
+    find(conn, "runs", "run_id", run_id)
+    conn.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
+    conn.executemany(
+        "INSERT INTO todos (run_id, position, task, status) VALUES (?, ?, ?, ?)",
+        [
+            (run_id, position, todo.task, todo.status)
+            for position, todo in enumerate(todos.todos)
+        ],
+    )
+    return run_record(conn, run_id)
+
+
+@app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
+def finish_run(run_id: str, summary: SummaryIn, conn: Conn) -> Run:
+    """Finish a run with a short summary for the handlers."""
+    find(conn, "runs", "run_id", run_id)
+    conn.execute(
+        "UPDATE runs SET finished_at = CURRENT_TIMESTAMP, summary = ? WHERE run_id = ?",
+        (summary.summary, run_id),
+    )
+    return run_record(conn, run_id)
 
 
 def require_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
@@ -180,16 +283,41 @@ def record_payment(conn: sqlite3.Connection, claim_id: str, amount: float) -> No
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, conn: Conn) -> Claim:
     """Mark a waiting claim as in progress."""
-    require_status(conn, claim_id, "waiting")
-    set_status(conn, claim_id, "in_progress")
+    started = conn.execute(
+        "UPDATE claims SET status = 'in_progress'"
+        " WHERE claim_id = ? AND status = 'waiting'",
+        (claim_id,),
+    ).rowcount
+    if not started:
+        current = find(conn, "claims", "claim_id", claim_id)["status"]
+        raise HTTPException(409, f"Claim {claim_id} is {current}, not waiting")
     return claim_record(conn, claim_id)
 
 
 @app.post("/api/claims/{claim_id}/release", operation_id="release_claim")
-def release_claim(claim_id: str, conn: Conn) -> Claim:
-    """Return a claim in progress to the queue after a failed run."""
+def release_claim(claim_id: str, release: ReleaseIn, conn: Conn) -> Claim:
+    """Return a claim to the queue after a failed run, and refer a second failure."""
     require_status(conn, claim_id, "in_progress")
-    set_status(conn, claim_id, "waiting")
+    attempts = find(conn, "claims", "claim_id", claim_id)["attempts"] + 1
+    conn.execute(
+        "INSERT INTO steps (claim_id, kind, text) VALUES (?, 'error', ?)",
+        (claim_id, release.reason),
+    )
+    conn.execute(
+        "UPDATE claims SET attempts = ? WHERE claim_id = ?", (attempts, claim_id)
+    )
+    if attempts >= ATTEMPTS_BEFORE_REFERRAL:
+        reason = (
+            f"The agent failed twice and left the claim for a handler. {release.reason}"
+        )
+        conn.execute(
+            "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section)"
+            " VALUES (?, 'refer', 0, ?, 'Left for a handler')",
+            (claim_id, reason),
+        )
+        set_status(conn, claim_id, "decided")
+    else:
+        set_status(conn, claim_id, "waiting")
     return claim_record(conn, claim_id)
 
 

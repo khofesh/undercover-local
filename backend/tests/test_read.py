@@ -14,6 +14,7 @@ def test_seeds_the_queue(client):
     assert {c["status"] for c in claims} == {"waiting"}
     assert claims[0]["claim_id"] == "CLM-1001"
     assert claims[0]["decision"] is None
+    assert claims[0]["attempts"] == 0
 
 
 def test_seeds_once(client):
@@ -59,7 +60,30 @@ def test_claim_history_has_no_personal_details(client):
 
 def test_policy_wording_and_instructions(client):
     assert "Policy Wording" in client.get("/api/policy-wording").json()["text"]
-    assert "UnderCover Agent" in client.get("/api/instructions").json()["text"]
+    instructions = client.get("/api/instructions").json()
+    assert "UnderCover Agent" in instructions["claim"]
+    assert "running the claims queue" in instructions["queue"]
+
+
+def test_sections(client):
+    manual = client.get("/api/documents/claims_manual/sections").json()
+    assert len(manual) == 14
+    assert manual[0] == {"section": "1", "title": "Purpose and scope"}
+    wording = client.get("/api/documents/policy_wording/sections").json()
+    assert len(wording) == 12
+    assert wording[0] == {"section": "1", "title": "Your plan"}
+
+
+def test_read_one_section(client):
+    text = client.get("/api/documents/claims_manual/sections/9").json()["text"]
+    assert "## 9. Repeat claims" in text
+    assert "Meals without receipts" not in text
+
+
+def test_unknown_documents_and_sections(client):
+    assert client.get("/api/documents/evals/sections").status_code == 404
+    assert client.get("/api/documents/claims_manual/sections/99").status_code == 404
+    assert client.get("/api/documents/policy_wording/sections/99").status_code == 404
 
 
 def test_handlers(client):

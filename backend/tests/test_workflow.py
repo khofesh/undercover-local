@@ -26,15 +26,53 @@ def sign_off(client, handler_id="HND-01", claim_id="CLM-1001"):
     )
 
 
+def release(client, reason, claim_id="CLM-1001"):
+    return client.post(f"/api/claims/{claim_id}/release", json={"reason": reason})
+
+
 def test_start_and_release(client):
     assert start(client).json()["status"] == "in_progress"
     assert start(client).status_code == 409
-    assert client.post("/api/claims/CLM-1001/release").json()["status"] == "waiting"
-    assert client.post("/api/claims/CLM-1001/release").status_code == 409
+    claim = release(client, "The carrier took too long.").json()
+    assert claim["status"] == "waiting"
+    assert claim["attempts"] == 1
+    assert claim["steps"][-1] == claim["steps"][-1] | {
+        "kind": "error",
+        "text": "The carrier took too long.",
+    }
+    assert release(client, "Again.").status_code == 409
+
+
+def test_release_twice_refers_the_claim(client):
+    start(client)
+    release(client, "The model timed out.")
+    first = client.get("/api/claims/CLM-1001").json()
+    assert first["status"] == "waiting"
+    assert first["attempts"] == 1
+    assert first["decision"] is None
+
+    start(client)
+    claim = release(client, "The model timed out again.").json()
+    assert claim["status"] == "decided"
+    assert claim["attempts"] == 2
+    assert claim["decision"]["decision"] == "refer"
+    assert claim["decision"]["payout"] == 0
+    assert "failed twice" in claim["decision"]["reason"]
+    assert "The model timed out again." in claim["decision"]["reason"]
+    assert claim["decision"]["policy_section"] == "Left for a handler"
+    assert claim["payment"] is None
+    assert pay(client, 1).status_code == 409
 
 
 def test_cannot_decide_a_waiting_claim(client):
     assert decide(client, "approve", 100).status_code == 409
+
+
+def test_cannot_decide_twice(client):
+    start(client)
+    assert decide(client, "approve", 420).status_code == 200
+    assert decide(client, "decline", 0).status_code == 409
+    assert start(client).status_code == 409
 
 
 def test_approve_under_the_limit_and_pay(client):

@@ -92,27 +92,27 @@ The schema gains a column and two tables, so stop the backend and delete `underc
 
 Add section parsing for the wording and the manual (split on `## ` headings), `list_sections` and `read_section`. Add `attempts` to claims, make `start_claim` a single conditional update, and change `release_claim` to take a reason, record the error step, count the attempt and refer on the second failure. Split the instructions into `queue.md` and `claim.md` (first drafts here; written in full in phase 3) and return both from `get_instructions`.
 
-- [ ] `uv run pytest -q backend` passes.
-- [ ] `curl localhost:8000/api/documents/claims_manual/sections` lists 14 sections, starting `{"section": "1", "title": "Purpose and scope"}`; the wording lists 12.
-- [ ] `curl localhost:8000/api/documents/claims_manual/sections/9` returns "Repeat claims" and nothing from section 10.
-- [ ] An unknown document, or section 99, returns 404; `data/evals` can't be reached as a document (tested).
-- [ ] Releasing a claim once returns it to `waiting` with `attempts` 1 and an error step with the reason.
-- [ ] Releasing it a second time leaves it `decided` with a `refer` decision, payout 0, the reason in the decision, and no payment.
-- [ ] Starting a claim that isn't waiting returns 409; deciding it twice returns 409; paying it twice returns 409 (tested).
-- [ ] `get_instructions` returns `queue` and `claim`.
-- [ ] The existing test that every operation has an `operationId`, a summary and no optional inputs still passes with the new routes.
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q backend` passes.
+- [x] `curl localhost:8000/api/documents/claims_manual/sections` lists 14 sections, starting `{"section": "1", "title": "Purpose and scope"}`; the wording lists 12.
+- [x] `curl localhost:8000/api/documents/claims_manual/sections/9` returns "Repeat claims" and nothing from section 10.
+- [x] An unknown document, or section 99, returns 404; `data/evals` can't be reached as a document (tested).
+- [x] Releasing a claim once returns it to `waiting` with `attempts` 1 and an error step with the reason.
+- [x] Releasing it a second time leaves it `decided` with a `refer` decision, payout 0, the reason in the decision, and no payment.
+- [x] Starting a claim that isn't waiting returns 409; deciding it twice returns 409; paying it twice returns 409 (tested).
+- [x] `get_instructions` returns `queue` and `claim`.
+- [x] The existing test that every operation has an `operationId`, a summary and no optional inputs still passes with the new routes.
+- [x] `npm run check:python` passes.
 
 ## Phase 2: runs and the to-do list
 
 Add the `runs` and `todos` tables and `start_run`, `get_current_run`, `update_todos` and `finish_run`.
 
-- [ ] `uv run pytest -q backend` passes.
-- [ ] `get_current_run` returns 404 before any run.
-- [ ] `POST /api/runs` with `{"limit": 5}` returns a run with an id, the limit, a start time, an empty to-do list and no summary.
-- [ ] `PUT` of three to-dos replaces the list, and `get_current_run` returns them in order with their statuses; a status outside the four returns 422.
-- [ ] `finish_run` records the summary and the finish time; a second run becomes the current one.
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q backend` passes.
+- [x] `get_current_run` returns 404 before any run.
+- [x] `POST /api/runs` with `{"limit": 5}` returns a run with an id, the limit, a start time, an empty to-do list and no summary.
+- [x] `PUT` of three to-dos replaces the list, and `get_current_run` returns them in order with their statuses; a status outside the four returns 422.
+- [x] `finish_run` records the summary and the finish time; a second run becomes the current one.
+- [x] `npm run check:python` passes.
 
 ## Phase 3: the claim agent
 

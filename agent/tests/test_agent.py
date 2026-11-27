@@ -127,7 +127,11 @@ def test_finishing_without_a_decision_returns_the_claim_to_the_queue():
 
 
 def test_instructions_come_from_the_backend(monkeypatch):
-    monkeypatch.setattr(db, "instructions", lambda: "Served instructions.")
+    monkeypatch.setattr(
+        db,
+        "instructions",
+        lambda: {"queue": "Queue instructions.", "claim": "Served instructions."},
+    )
     model = stub(AIMessage(content="Done."))
     seen = []
     original = model._generate
