@@ -3,7 +3,7 @@
 import argparse
 import uuid
 
-from agent import claim
+from agent import claim, tracing
 from agent.main import call
 from agent.queue import run_queue
 
@@ -19,6 +19,14 @@ def work_one(claim_id: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    try:
+        work(argv)
+    finally:
+        tracing.flush()
+
+
+def work(argv: list[str] | None) -> None:
+    """Work the claim or the queue the command line asks for."""
     parser = argparse.ArgumentParser(prog="agent", description=__doc__)
     parser.add_argument(
         "claim_id", nargs="?", help="work one claim with the claim agent"

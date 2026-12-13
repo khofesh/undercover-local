@@ -14,3 +14,9 @@ def database(tmp_path, monkeypatch):
 def client():
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def no_tracing(monkeypatch):
+    """Keep every test's traces out of Langfuse."""
+    monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")

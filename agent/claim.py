@@ -13,7 +13,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 
-from agent import main
+from agent import main, tracing
 
 DOCUMENTS = {
     "policy_wording": "Policy wording",
@@ -139,7 +139,7 @@ def record(agent: Any, claim_id: str, thread_id: str) -> str:
     calls: dict[str, dict[str, Any]] = {}
     for update in agent.stream(
         {"messages": [{"role": "user", "content": f"Decide claim {claim_id}."}]},
-        config={"configurable": {"thread_id": thread_id}},
+        config=tracing.config(thread_id, "claim-graph"),
         stream_mode="updates",
     ):
         for node in update.values():
@@ -152,6 +152,25 @@ def record(agent: Any, claim_id: str, thread_id: str) -> str:
 
 def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
     """Run the claim agent on one claim and return its final reply."""
+    with tracing.agent(
+        "claim-agent", {"claim_id": claim_id}, claim_id=claim_id, thread_id=thread_id
+    ) as observation:
+        reply = work(claim_id, thread_id, llm)
+        current = main.call("GET", f"/api/claims/{claim_id}")
+        observation.finish(
+            {
+                "status": current["status"],
+                "decision": current["decision"],
+                "reply": reply,
+            }
+        )
+        if current["status"] == "in_progress":
+            raise RuntimeError("The agent finished without recording a decision.")
+        return reply
+
+
+def work(claim_id: str, thread_id: str, llm: BaseChatModel | None) -> str:
+    """Start the claim and let the claim agent work it, returning its reply."""
     main.call("POST", f"/api/claims/{claim_id}/start")
     instructions = main.call("GET", "/api/instructions")["claim"]
     middleware = cast(
@@ -167,10 +186,7 @@ def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
         system_prompt=instructions,
         middleware=middleware,
     )
-    reply = record(agent, claim_id, thread_id)
-    if main.call("GET", f"/api/claims/{claim_id}")["status"] == "in_progress":
-        raise RuntimeError("The agent finished without recording a decision.")
-    return reply
+    return record(agent, claim_id, thread_id)
 
 
 def run_and_release(

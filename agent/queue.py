@@ -18,7 +18,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.runtime import Runtime
 
-from agent import claim, main
+from agent import claim, main, tracing
 
 REMINDERS = 2
 
@@ -153,7 +153,7 @@ def summary_of(agent: Any, thread_id: str) -> str:
     reply = ""
     for update in agent.stream(
         {"messages": [{"role": "user", "content": "Run the claims queue."}]},
-        config={"configurable": {"thread_id": thread_id}},
+        config=tracing.config(thread_id, "queue-graph"),
         stream_mode="updates",
     ):
         for node in update.values():
@@ -188,10 +188,14 @@ def run_queue(
         system_prompt=instructions,
         middleware=middleware,
     )
-    try:
-        summary = summary_of(agent, thread_id)
-    except Exception as error:
-        summary = f"The run stopped with an error: {error}"
-        release_running_claims()
+    with tracing.agent(
+        "queue-agent", {"limit": limit}, run_id=run_id, thread_id=thread_id
+    ) as observation:
+        try:
+            summary = summary_of(agent, thread_id)
+        except Exception as error:
+            summary = f"The run stopped with an error: {error}"
+            release_running_claims()
+        observation.finish(summary)
     main.call("POST", f"/api/runs/{run_id}/finish", {"summary": summary})
     return summary

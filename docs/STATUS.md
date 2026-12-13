@@ -21,6 +21,13 @@ The harness from `docs/PLAN_HARNESS.md` is built.
   - The claim agent retries a failed model call, stops after 20 model calls, and raises rather than leaving a claim in progress. Its caller releases the claim with the reason.
   - The model is `deepseek/deepseek-v4.1-flash` at low reasoning effort, or the model in `MODEL_NAME`, such as `openrouter/free`. The model client has a timeout.
   - If the queue agent itself fails, the run finishes with the error and any claim still in progress is released.
+- Tracing: `agent/tracing.py` sends each agent's work to Langfuse when `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` are set in `.env`; without them the agent runs as before.
+  - A claim worked on its own, from the command line or "Run the agent", is a `claim-agent` trace. A queue run is one `queue-agent` trace, with each claim's `claim-agent` nested under the `work_claim` call that started it.
+  - Each agent is an `agent` observation whose input is the claim id or the run's cap, and whose output is the decision or the run's summary. Under it, every model call is a generation with its model, tokens and the messages the model saw, and every tool call is a tool observation.
+  - Every observation carries `claim_id`, `run_id` and `thread_id` as metadata where they apply, for filtering.
+  - The middleware's hooks around the model are not sent: each repeated the whole conversation and showed nothing new.
+  - `LANGFUSE_TRACING_ENABLED=false` turns tracing off, and the tests always do. `LANGFUSE_TRACING_ENVIRONMENT=development` keeps trial runs apart from real ones.
+  - Not captured yet: the model's thinking text, which `ChatOpenAI` drops (only its token count arrives), and cost, as Langfuse has no price for `deepseek/deepseek-v4.1-flash`.
 - `dashboard/`: React and Vite in the brand styling, light and dark.
   - Queue (`#/`): every claim with its state, decision and payout, and counts per state. The "Current run" panel shows when the run started, its cap, its to-do list with a chip per status and its summary. It refreshes every three seconds with the queue.
   - Claim (`#/claims/<id>`): the claim in full, the policy and earlier claims, the decision with its reason and policy section, the payment, the sections the agent read, the number of attempts, and the agent's steps. "Run the agent" starts the claim agent on a waiting claim, and the page refreshes every second while the claim is changing. A claim waiting for sign-off has a handler picker and "Sign off and pay".
