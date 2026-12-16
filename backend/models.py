@@ -7,7 +7,10 @@ from pydantic import BaseModel, Field
 Status = Literal["waiting", "in_progress", "awaiting_signoff", "decided"]
 DecisionKind = Literal["approve", "decline", "refer"]
 StepKind = Literal["tool_call", "tool_result", "message", "reading", "error"]
-TodoStatus = Literal["pending", "in_progress", "done", "handler"]
+RunKind = Literal["dispatch", "evaluation"]
+RunStatus = Literal["running", "finished", "stopped"]
+FinishStatus = Literal["finished", "stopped"]
+SetName = Literal["evaluation", "held_out"]
 Benefit = Literal[
     "trip_cancellation",
     "trip_interruption",
@@ -198,22 +201,21 @@ class Section(BaseModel):
 
 
 class Instructions(BaseModel):
-    queue: str
     claim: str
-
-
-class Todo(BaseModel):
-    task: str
-    status: TodoStatus
 
 
 class Run(BaseModel):
     run_id: str
-    limit: int
+    kind: RunKind
+    n: int
+    set_name: SetName | None
+    tiny: bool
+    model: str
+    reasoning_effort: str
+    status: RunStatus
     started_at: str
     finished_at: str | None
-    summary: str | None
-    todos: list[Todo]
+    claim_ids: list[str]
 
 
 class StepIn(BaseModel):
@@ -241,15 +243,20 @@ class SignOffIn(BaseModel):
 
 
 class RunIn(BaseModel):
-    limit: int = Field(ge=1)
+    kind: RunKind
+    n: int = Field(ge=1, le=25)
+    set_name: SetName | None
+    tiny: bool
+    model: str
+    reasoning_effort: str
 
 
-class TodosIn(BaseModel):
-    todos: list[Todo]
+class RunClaimsIn(BaseModel):
+    claim_ids: list[str]
 
 
-class SummaryIn(BaseModel):
-    summary: str
+class FinishIn(BaseModel):
+    status: FinishStatus
 
 
 class ModelCallIn(BaseModel):

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from typing import Annotated, Any, Literal, TypedDict, cast
 
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
+from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
@@ -28,6 +29,7 @@ DOCUMENTS = {
     "claims_manual": "Claims manual",
 }
 MODEL_CALL_LIMIT = 30
+RATE_LIMIT_ERRORS = (ModelRateLimitError, ModelTimeoutError)
 
 Benefit = Literal[
     "trip_cancellation",
@@ -377,11 +379,12 @@ def reply_of(messages: list[AnyMessage]) -> str:
     return ""
 
 
-def metadata_of(claim_id: str, thread_id: str, run_id: str | None) -> dict[str, str]:
+def metadata_of(claim_id: str, thread_id: str, run_id: str | None) -> dict[str, Any]:
     """Build the claim work's tracing metadata."""
-    metadata = {"claim_id": claim_id, "thread_id": thread_id}
+    metadata: dict[str, Any] = {"claim_id": claim_id, "thread_id": thread_id}
     if run_id is not None:
         metadata["run_id"] = run_id
+        metadata["langfuse_tags"] = [run_id]
     return metadata
 
 
@@ -397,66 +400,6 @@ def timed(claim_id: str, run_id: str | None) -> Iterator[None]:
             f"/api/claims/{claim_id}/work",
             {"run_id": run_id, "seconds": round(time.monotonic() - started, 6)},
         )
-
-
-def work(
-    claim_id: str,
-    thread_id: str,
-    llm: BaseChatModel | None = None,
-    checkpointer: Any = None,
-    run_id: str | None = None,
-) -> str:
-    """Work a started claim on its thread, returning the agent's last reply."""
-    graph = graph_for(llm, checkpointer)
-    with timed(claim_id, run_id):
-        result = graph.invoke(
-            {
-                "messages": [HumanMessage(content=f"Decide claim {claim_id}.")],
-                "claim_id": claim_id,
-                "model_calls": 0,
-                "run_id": run_id,
-            },
-            tracing.config(thread_id, "claim-graph"),
-            durability="sync",
-        )
-    return reply_of(result["messages"])
-
-
-def run_started(
-    claim_id: str,
-    thread_id: str,
-    llm: BaseChatModel | None = None,
-    run_id: str | None = None,
-    checkpointer: Any = None,
-) -> str:
-    """Work a claim that has already been started on its thread."""
-    metadata = metadata_of(claim_id, thread_id, run_id)
-    with tracing.agent(
-        "claim-agent", {"claim_id": claim_id}, session=thread_id, **metadata
-    ) as observation:
-        reply = work(claim_id, thread_id, llm, checkpointer, run_id)
-        current = main.call("GET", f"/api/claims/{claim_id}")
-        observation.finish(
-            {
-                "status": current["status"],
-                "decision": current["decision"],
-                "reply": reply,
-            }
-        )
-        if current["status"] == "in_progress":
-            raise RuntimeError("The agent finished without recording a decision.")
-        return reply
-
-
-def run(
-    claim_id: str,
-    llm: BaseChatModel | None = None,
-    run_id: str | None = None,
-    checkpointer: Any = None,
-) -> str:
-    """Start a waiting claim on a fresh thread and run the claim agent."""
-    started = main.call("POST", f"/api/claims/{claim_id}/start")
-    return run_started(claim_id, started["thread_id"], llm, run_id, checkpointer)
 
 
 def timed_invoke(
@@ -499,84 +442,106 @@ def resume_steps(
     return result, False
 
 
-def resume(
-    claim_id: str,
-    llm: BaseChatModel | None = None,
-    run_id: str | None = None,
-    checkpointer: Any = None,
-) -> str:
-    """Resume a claim left in progress on its saved thread."""
-    current = main.call("GET", f"/api/claims/{claim_id}")
-    if current["status"] != "in_progress":
-        return ""
-    thread_id = current["thread_id"]
-    if not thread_id:
-        raise RuntimeError(f"Claim {claim_id} has no thread to resume.")
-    metadata = metadata_of(claim_id, thread_id, run_id)
-    with tracing.agent(
-        "claim-agent", {"claim_id": claim_id}, session=thread_id, **metadata
-    ) as observation:
-        graph = graph_for(llm, checkpointer)
-        config = tracing.config(thread_id, "claim-graph")
-        state = graph.get_state(config)
-        if state.values.get("run_id") != run_id:
-            if state.interrupts:
-                graph.update_state(config, {"run_id": run_id}, as_node="approval")
-            elif state.next:
-                graph.update_state(config, {"run_id": run_id})
+def initial_state(claim_id: str, run_id: str | None) -> dict[str, Any]:
+    """Build the first state for a claim's graph."""
+    return {
+        "messages": [HumanMessage(content=f"Decide claim {claim_id}.")],
+        "claim_id": claim_id,
+        "model_calls": 0,
+        "run_id": run_id,
+    }
+
+
+def update_run_id(
+    graph: Any,
+    config: Any,
+    state: Any,
+    run_id: str | None,
+) -> None:
+    """Set the run id saved in a claim's checkpoint before carrying it on."""
+    if state.values.get("run_id") == run_id:
+        return
+    if state.interrupts:
+        graph.update_state(config, {"run_id": run_id}, as_node="approval")
+    elif state.next:
+        graph.update_state(config, {"run_id": run_id})
+
+
+def work_on_saved(
+    graph: Any,
+    config: Any,
+    current: dict[str, Any],
+    run_id: str | None,
+    checkpointer: Any,
+) -> str | None:
+    """Carry on a claim with saved progress, returning its reply or None if waiting."""
+    claim_id = current["claim_id"]
+    state = graph.get_state(config)
+    if state.next or state.interrupts:
+        update_run_id(graph, config, state, run_id)
         result, waiting = resume_steps(graph, config, claim_id, current, run_id)
         if waiting:
-            return ""
+            return None
         reply = reply_of(result["messages"]) if result is not None else ""
-        final = main.call("GET", f"/api/claims/{claim_id}")
-        observation.finish(
-            {
-                "status": final["status"],
-                "decision": final["decision"],
-                "reply": reply,
-            }
+    else:
+        result = timed_invoke(
+            graph, initial_state(claim_id, run_id), config, claim_id, run_id
         )
-        if final["status"] == "in_progress":
-            raise RuntimeError("The agent finished without recording a decision.")
-        return reply
+        reply = reply_of(result["messages"])
+    final = main.call("GET", f"/api/claims/{claim_id}")
+    if final.get("evaluation_id") is not None and final["status"] == "awaiting_signoff":
+        checkpointer.delete_thread(current["thread_id"])
+    return finish_work(claim_id, final, reply)
 
 
-def run_and_release(
+def finish_work(claim_id: str, final: dict[str, Any], reply: str) -> str:
+    """Check that the graph left the claim decided or waiting for sign-off."""
+    if final["status"] == "in_progress":
+        raise RuntimeError("The agent finished without recording a decision.")
+    return reply
+
+
+def work_claim(
     claim_id: str,
-    llm: BaseChatModel | None = None,
     run_id: str | None = None,
+    llm: BaseChatModel | None = None,
 ) -> str:
-    """Run the claim agent, releasing the claim if the run fails."""
+    """Work one claim, starting a waiting claim or carrying on a saved thread."""
     try:
-        return run(claim_id, llm, run_id)
-    except Exception as error:
-        fail(claim_id, error)
+        current = main.call("GET", f"/api/claims/{claim_id}")
+        if current["status"] == "waiting":
+            current = main.call("POST", f"/api/claims/{claim_id}/start")
+        if current["status"] != "in_progress":
+            return ""
+        thread_id = current["thread_id"]
+        if not thread_id:
+            raise RuntimeError(f"Claim {claim_id} has no thread to work on.")
+        metadata = metadata_of(claim_id, thread_id, run_id)
+        with (
+            tracing.agent(
+                "claim-agent",
+                {"claim_id": claim_id},
+                session=thread_id,
+                **metadata,
+            ) as observation,
+            checkpoints.opened() as checkpointer,
+        ):
+            graph = graph_for(llm, checkpointer)
+            config = tracing.config(thread_id, "claim-graph")
+            reply = work_on_saved(graph, config, current, run_id, checkpointer)
+            if reply is None:
+                return ""
+            final = main.call("GET", f"/api/claims/{claim_id}")
+            observation.finish(
+                {
+                    "status": final["status"],
+                    "decision": final["decision"],
+                    "reply": reply,
+                }
+            )
+            return reply
+    except RATE_LIMIT_ERRORS:
         raise
-
-
-def run_started_and_release(
-    claim_id: str,
-    thread_id: str,
-    llm: BaseChatModel | None = None,
-    run_id: str | None = None,
-) -> str:
-    """Work an already started claim, releasing it if the run fails."""
-    try:
-        return run_started(claim_id, thread_id, llm, run_id)
-    except Exception as error:
-        fail(claim_id, error)
-        raise
-
-
-def resume_and_release(
-    claim_id: str,
-    llm: BaseChatModel | None = None,
-    run_id: str | None = None,
-    checkpointer: Any = None,
-) -> str:
-    """Resume a claim, releasing it if the run fails."""
-    try:
-        return resume(claim_id, llm, run_id, checkpointer)
     except Exception as error:
         fail(claim_id, error)
         raise

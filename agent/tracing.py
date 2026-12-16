@@ -58,7 +58,7 @@ class Observation:
 
 @contextmanager
 def agent(
-    name: str, input: Any, *, session: str | None = None, **metadata: str
+    name: str, input: Any, *, session: str | None = None, **metadata: Any
 ) -> Iterator[Observation]:
     """Trace one agent's run as an agent observation, with the run's metadata.
 
@@ -85,7 +85,10 @@ def agent(
         ):
             stack.enter_context(
                 propagate_attributes(
-                    trace_name=name, session_id=session, metadata=metadata
+                    trace_name=name,
+                    session_id=session,
+                    metadata=metadata,
+                    tags=metadata.get("langfuse_tags"),
                 )
             )
         observation = stack.enter_context(

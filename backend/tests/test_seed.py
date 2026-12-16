@@ -37,11 +37,30 @@ def test_seed_empties_every_table_and_loads_the_queue_again(client):
     )
     client.post("/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"})
     client.post("/api/claims/CLM-1001/payment", json={"amount": 1500})
-    run = client.post("/api/runs", json={"limit": 2}).json()
-    client.put(
-        f"/api/runs/{run['run_id']}/todos",
-        json={"todos": [{"task": "Work CLM-1001", "status": "done"}]},
+    client.post(
+        "/api/claims/CLM-1001/model-calls",
+        json={
+            "run_id": "RUN-1",
+            "model": "openai/gpt-6-luna",
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "total_tokens": 12,
+            "cost": 0.01,
+        },
     )
+    client.post("/api/claims/CLM-1001/work", json={"run_id": "RUN-1", "seconds": 1.5})
+    run = client.post(
+        "/api/runs",
+        json={
+            "kind": "dispatch",
+            "n": 2,
+            "set_name": None,
+            "tiny": False,
+            "model": "openai/gpt-6-luna",
+            "reasoning_effort": "low",
+        },
+    ).json()
+    client.put(f"/api/runs/{run['run_id']}/claims", json={"claim_ids": ["CLM-1001"]})
     client.post("/api/claims/CLM-1002/start")
 
     before = raw_counts()
@@ -50,15 +69,37 @@ def test_seed_empties_every_table_and_loads_the_queue_again(client):
     assert before["signoffs"] == 1
     assert before["steps"] == 1
     assert before["runs"] == 1
-    assert before["todos"] == 1
+    assert before["run_claims"] == 1
+    assert before["model_calls"] == 1
+    assert before["claim_work"] == 1
 
     seed.run()
     after = raw_counts()
     assert after["claims"] == 25
     assert after["policies"] == 50
     assert after["customers"] > 0
-    for table in ("todos", "signoffs", "payments", "decisions", "steps", "runs"):
+    for table in (
+        "signoffs",
+        "payments",
+        "decisions",
+        "steps",
+        "runs",
+        "run_claims",
+        "model_calls",
+        "claim_work",
+    ):
         assert after[table] == 0
+
+    conn = db.connect()
+    try:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'todos'"
+            ).fetchone()[0]
+            == 0
+        )
+    finally:
+        conn.close()
 
     claims = client.get("/api/claims").json()
     assert len(claims) == 25
@@ -110,8 +151,10 @@ def test_two_connections_can_write_short_transactions(client):
                 run_id = f"RUN-T{worker}-{index}"
                 with db.immediate(conn):
                     conn.execute(
-                        "INSERT INTO runs (run_id, claim_limit) VALUES (?, ?)",
-                        (run_id, worker + 1),
+                        "INSERT INTO runs"
+                        " (run_id, kind, n, tiny, model, reasoning_effort, status)"
+                        " VALUES (?, 'dispatch', 1, 0, 'm', 'low', 'running')",
+                        (run_id,),
                     )
                 ids.append(run_id)
         finally:

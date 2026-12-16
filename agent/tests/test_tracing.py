@@ -11,8 +11,7 @@ from opentelemetry import trace
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 
-from agent import main, tracing
-from agent.queue import run_queue
+from agent import claim, main, tracing
 from backend.main import app
 
 
@@ -180,81 +179,56 @@ def test_claim_work_uses_the_thread_as_its_session_and_keeps_metadata(tracing_on
     assert not trace.get_current_span(attached[0]).get_span_context().is_valid
 
 
-def test_a_queue_run_keeps_claim_sessions_separate(tracing_on, fake, monkeypatch):
+def test_claim_work_in_a_run_tags_the_trace_and_alone_has_no_run_tag(
+    tracing_on,
+    fake,
+    monkeypatch,
+):
     client, propagated, attached = fake
     monkeypatch.setattr(main, "backend", lambda: TestClient(app))
 
-    queue_model = StubModel(
-        messages=iter(
-            [
-                tool_call("work_claim", claim_id="CLM-1001"),
-                tool_call("work_claim", claim_id="CLM-1002"),
-                AIMessage(content="Worked two claims."),
-            ]
+    def decline(claim_id: str) -> StubModel:
+        return StubModel(
+            messages=iter(
+                [
+                    tool_call(
+                        "record_decision",
+                        claim_id=claim_id,
+                        decision="decline",
+                        payout=0,
+                        reason="Excluded.",
+                        policy_section="Section 4, General Exclusions",
+                    ),
+                    AIMessage(content="Decided: decline."),
+                ]
+            )
         )
-    )
-    claim_models = iter(
-        [
-            StubModel(
-                messages=iter(
-                    [
-                        tool_call(
-                            "record_decision",
-                            claim_id="CLM-1001",
-                            decision="decline",
-                            payout=0,
-                            reason="Excluded.",
-                            policy_section="Section 4, General Exclusions",
-                        ),
-                        AIMessage(content="Decided: decline."),
-                    ]
-                )
-            ),
-            StubModel(
-                messages=iter(
-                    [
-                        tool_call(
-                            "record_decision",
-                            claim_id="CLM-1002",
-                            decision="decline",
-                            payout=0,
-                            reason="Excluded.",
-                            policy_section="Section 4, General Exclusions",
-                        ),
-                        AIMessage(content="Decided: decline."),
-                    ]
-                )
-            ),
-        ]
-    )
 
-    summary = run_queue(2, "run-trace", queue_model, lambda: next(claim_models))
-    assert summary == "Worked two claims."
+    claim.work_claim("CLM-1001", "RUN-12345678", decline("CLM-1001"))
+    claim.work_claim("CLM-1002", None, decline("CLM-1002"))
 
-    queue_calls = [
-        entry for entry in propagated if entry["trace_name"] == "queue-agent"
-    ]
     claim_calls = [
         entry for entry in propagated if entry["trace_name"] == "claim-agent"
     ]
-    assert len(queue_calls) == 1
-    assert queue_calls[0]["session_id"] is None
-    assert queue_calls[0]["metadata"]["run_id"].startswith("RUN-")
     assert len(claim_calls) == 2
-    sessions = [entry["session_id"] for entry in claim_calls]
-    assert len(set(sessions)) == 2
-    assert all(session and session.startswith("CLM-100") for session in sessions)
-    for entry in claim_calls:
-        assert entry["metadata"]["run_id"] == queue_calls[0]["metadata"]["run_id"]
-        assert entry["metadata"]["thread_id"] == entry["session_id"]
-        assert entry["metadata"]["claim_id"] in entry["session_id"]
+    run_entry, alone_entry = claim_calls
+    assert len({entry["session_id"] for entry in claim_calls}) == 2
+    assert run_entry["session_id"].startswith("CLM-1001-")
+    assert run_entry["metadata"]["claim_id"] == "CLM-1001"
+    assert run_entry["metadata"]["thread_id"] == run_entry["session_id"]
+    assert run_entry["metadata"]["run_id"] == "RUN-12345678"
+    assert run_entry["metadata"]["langfuse_tags"] == ["RUN-12345678"]
+    assert run_entry["tags"] == ["RUN-12345678"]
+    assert alone_entry["session_id"].startswith("CLM-1002-")
+    assert "run_id" not in alone_entry["metadata"]
+    assert "langfuse_tags" not in alone_entry["metadata"]
+    assert alone_entry["tags"] is None
     assert len(attached) == 2
     assert all(
         not trace.get_current_span(context).get_span_context().is_valid
         for context in attached
     )
     assert [entry["name"] for entry in client.started] == [
-        "queue-agent",
         "claim-agent",
         "claim-agent",
     ]

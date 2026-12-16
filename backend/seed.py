@@ -3,9 +3,9 @@
 from backend import db
 
 TABLES = (
-    "todos",
     "model_calls",
     "claim_work",
+    "run_claims",
     "signoffs",
     "payments",
     "decisions",

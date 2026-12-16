@@ -17,6 +17,7 @@ from backend.models import (
     Claim,
     ClaimSummary,
     DecisionIn,
+    FinishIn,
     Handler,
     Instructions,
     ModelCall,
@@ -28,14 +29,12 @@ from backend.models import (
     PreviousClaim,
     ReleaseIn,
     Run,
+    RunClaimsIn,
     RunIn,
     Section,
     SignOffIn,
     StepIn,
-    SummaryIn,
     Text,
-    Todo,
-    TodosIn,
     WorkTime,
     WorkTimeIn,
 )
@@ -201,7 +200,7 @@ def calculate_payout(payout: PayoutIn, conn: Conn) -> PayoutResult:
 
 @app.get("/api/instructions", operation_id="get_instructions")
 def get_instructions() -> Instructions:
-    """Get the agent's instructions for running the queue and for a claim."""
+    """Get the claim agent's instructions."""
     return Instructions.model_validate(db.instructions())
 
 
@@ -212,67 +211,101 @@ def list_handlers() -> list[Handler]:
 
 
 def run_record(conn: sqlite3.Connection, run_id: str) -> Run:
-    """Assemble a run with its to-do list."""
+    """Assemble a run with its chosen claims in order."""
     row = find(conn, "runs", "run_id", run_id)
-    todos = conn.execute(
-        "SELECT task, status FROM todos WHERE run_id = ? ORDER BY position",
+    claims = conn.execute(
+        "SELECT claim_id FROM run_claims WHERE run_id = ? ORDER BY position",
         (run_id,),
     ).fetchall()
     return Run(
         run_id=row["run_id"],
-        limit=row["claim_limit"],
+        kind=row["kind"],
+        n=row["n"],
+        set_name=row["set_name"],
+        tiny=bool(row["tiny"]),
+        model=row["model"],
+        reasoning_effort=row["reasoning_effort"],
+        status=row["status"],
         started_at=row["started_at"],
         finished_at=row["finished_at"],
-        summary=row["summary"],
-        todos=[Todo.model_validate(dict(todo)) for todo in todos],
+        claim_ids=[claim["claim_id"] for claim in claims],
     )
 
 
-@app.post("/api/runs", operation_id="start_run")
-def start_run(run: RunIn, conn: Conn) -> Run:
-    """Start a run of the agent with a cap on the claims it may start."""
+@app.post("/api/runs", operation_id="create_run")
+def create_run(run: RunIn, conn: Conn) -> Run:
+    """Create a dispatch or evaluation run, with copies for an evaluation."""
+    if run.kind == "dispatch" and run.set_name is not None:
+        raise HTTPException(422, "A dispatch has no evaluation set.")
+    if run.kind == "evaluation":
+        raise HTTPException(422, "Evaluations are not available yet.")
     run_id = f"RUN-{uuid.uuid4().hex[:8]}"
-    conn.execute(
-        "INSERT INTO runs (run_id, claim_limit) VALUES (?, ?)",
-        (run_id, run.limit),
-    )
-    return run_record(conn, run_id)
-
-
-@app.get("/api/runs/current", operation_id="get_current_run")
-def get_current_run(conn: Conn) -> Run:
-    """Get the latest run, with its to-do list and summary."""
-    row = conn.execute("SELECT run_id FROM runs ORDER BY rowid DESC LIMIT 1").fetchone()
-    if row is None:
-        raise HTTPException(404, "No run yet")
-    return run_record(conn, row["run_id"])
-
-
-@app.put("/api/runs/{run_id}/todos", operation_id="update_todos")
-def update_todos(run_id: str, todos: TodosIn, conn: Conn) -> Run:
-    """Replace the run's to-do list, in order."""
     with db.immediate(conn):
-        find(conn, "runs", "run_id", run_id)
-        conn.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
+        conn.execute(
+            "INSERT INTO runs"
+            " (run_id, kind, n, set_name, tiny, model, reasoning_effort, status)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'running')",
+            (
+                run_id,
+                run.kind,
+                run.n,
+                run.set_name,
+                int(run.tiny),
+                run.model,
+                run.reasoning_effort,
+            ),
+        )
+        return run_record(conn, run_id)
+
+
+@app.put("/api/runs/{run_id}/claims", operation_id="set_run_claims")
+def set_run_claims(run_id: str, claims: RunClaimsIn, conn: Conn) -> Run:
+    """Save the claims a dispatch chose, in the order it will work them."""
+    with db.immediate(conn):
+        run = find(conn, "runs", "run_id", run_id)
+        if run["kind"] != "dispatch":
+            raise HTTPException(409, "Evaluation claims are fixed when it starts.")
+        for claim_id in claims.claim_ids:
+            find(conn, "claims", "claim_id", claim_id)
+        conn.execute("DELETE FROM run_claims WHERE run_id = ?", (run_id,))
         conn.executemany(
-            "INSERT INTO todos (run_id, position, task, status) VALUES (?, ?, ?, ?)",
+            "INSERT INTO run_claims (run_id, claim_id, position) VALUES (?, ?, ?)",
             [
-                (run_id, position, todo.task, todo.status)
-                for position, todo in enumerate(todos.todos)
+                (run_id, claim_id, position)
+                for position, claim_id in enumerate(claims.claim_ids)
             ],
         )
         return run_record(conn, run_id)
 
 
 @app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
-def finish_run(run_id: str, summary: SummaryIn, conn: Conn) -> Run:
-    """Finish a run with a short summary for the handlers."""
-    find(conn, "runs", "run_id", run_id)
-    conn.execute(
-        "UPDATE runs SET finished_at = CURRENT_TIMESTAMP, summary = ? WHERE run_id = ?",
-        (summary.summary, run_id),
-    )
-    return run_record(conn, run_id)
+def finish_run(run_id: str, finish: FinishIn, conn: Conn) -> Run:
+    """Finish or stop a run and record when it ended."""
+    with db.immediate(conn):
+        find(conn, "runs", "run_id", run_id)
+        conn.execute(
+            "UPDATE runs SET status = ?, finished_at = CURRENT_TIMESTAMP"
+            " WHERE run_id = ?",
+            (finish.status, run_id),
+        )
+        return run_record(conn, run_id)
+
+
+@app.post("/api/runs/stop", operation_id="stop_running_runs")
+def stop_running_runs(conn: Conn) -> list[Run]:
+    """Mark every running dispatch or evaluation as stopped."""
+    with db.immediate(conn):
+        ids = [
+            row["run_id"]
+            for row in conn.execute(
+                "SELECT run_id FROM runs WHERE status = 'running' ORDER BY rowid"
+            ).fetchall()
+        ]
+        conn.execute(
+            "UPDATE runs SET status = 'stopped', finished_at = CURRENT_TIMESTAMP"
+            " WHERE status = 'running'"
+        )
+        return [run_record(conn, run_id) for run_id in ids]
 
 
 def require_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
@@ -506,5 +539,5 @@ def run_agent(claim_id: str, tasks: BackgroundTasks, conn: Conn) -> dict[str, st
     thread_id = started.thread_id
     if thread_id is None:
         raise HTTPException(409, f"Claim {claim_id} could not be started")
-    tasks.add_task(claim.run_started_and_release, claim_id, thread_id)
+    tasks.add_task(claim.work_claim, claim_id, None)
     return {"thread_id": thread_id}

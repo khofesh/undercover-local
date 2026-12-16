@@ -60,17 +60,21 @@ CREATE TABLE IF NOT EXISTS signoffs (
 );
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
-    claim_limit INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    set_name TEXT,
+    tiny INTEGER NOT NULL DEFAULT 0,
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    status TEXT NOT NULL,
     started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    finished_at TEXT,
-    summary TEXT
+    finished_at TEXT
 );
-CREATE TABLE IF NOT EXISTS todos (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE TABLE IF NOT EXISTS run_claims (
     run_id TEXT NOT NULL REFERENCES runs,
+    claim_id TEXT NOT NULL REFERENCES claims,
     position INTEGER NOT NULL,
-    task TEXT NOT NULL,
-    status TEXT NOT NULL
+    PRIMARY KEY (run_id, claim_id)
 );
 CREATE TABLE IF NOT EXISTS model_calls (
     claim_id TEXT NOT NULL REFERENCES claims,
@@ -144,11 +148,8 @@ def section(name: str, number: str) -> str:
 
 
 def instructions() -> dict[str, str]:
-    """Return the queue and claim instructions."""
-    return {
-        name: (INSTRUCTIONS / f"{name}.md").read_text(encoding="utf-8")
-        for name in ("queue", "claim")
-    }
+    """Return the claim agent's instructions."""
+    return {"claim": (INSTRUCTIONS / "claim.md").read_text(encoding="utf-8")}
 
 
 def path() -> str:
@@ -190,18 +191,33 @@ def connection() -> Iterator[sqlite3.Connection]:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    """Add the columns newer builds need to an existing database."""
+    """Bring an existing database up to the current schema."""
+    tables = {
+        row["name"]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    if "runs" in tables:
+        run_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()
+        }
+        if "kind" not in run_columns:
+            conn.execute("DROP TABLE IF EXISTS run_claims")
+            conn.execute("DROP TABLE runs")
+    conn.execute("DROP TABLE IF EXISTS todos")
     claim_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(claims)").fetchall()
     }
-    if "thread_id" not in claim_columns:
+    if claim_columns and "thread_id" not in claim_columns:
         conn.execute("ALTER TABLE claims ADD COLUMN thread_id TEXT")
     payment_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(payments)").fetchall()
     }
     for column in ("handler_id", "handler_name", "signed_off_at"):
-        if column not in payment_columns:
+        if payment_columns and column not in payment_columns:
             conn.execute(f"ALTER TABLE payments ADD COLUMN {column} TEXT")
+    conn.executescript(SCHEMA)
 
 
 def init() -> None:

@@ -93,7 +93,6 @@ export interface Run {
 }
 
 export interface Instructions {
-  queue: string;
   claim: string;
 }
 

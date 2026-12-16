@@ -39,7 +39,7 @@ The durable-state build from `docs/PLAN_DURABLE.md` is built.
 - `dashboard/`: React and Vite in the brand styling, light and dark.
   - Queue (`#/`): every claim with its state, decision and payout, and counts per state; the Current run panel shows start time, cap, to-do chips and summary. Refreshes every three seconds.
   - Claim (`#/claims/<id>`): the claim, policy, earlier claims, decision, payment, sections read, attempts and steps. "Run the agent" starts a waiting claim. A claim waiting for sign-off has a handler picker and "Sign off". After sign-off the claim shows as in progress with who signed off and when, and that the agent is paying, while the page keeps polling every second. A paid claim shows the amount, paid time, signer and sign-off time.
-  - Instructions (`#/instructions`): both sets of instructions, read only.
+  - Instructions (`#/instructions`): the claim agent's instructions, read only.
 - `e2e/`: Playwright tests with a stand-in agent service (`e2e/agent-stub.mjs`) on port 8003, their own database and checkpoints file in `e2e/test-results/`, and `UNDERCOVER_AGENT` pointed at the stand-in. They cover the queue, a claim, live steps, the under-limit payout, the sign-off showing in progress and reaching the stand-in, the current run and to-dos, a reading step, and both instructions.
 - Tests: Python uses stub models and isolated databases/checkpoints; dashboard uses vitest; no test needs `.env` or a network or model.
 
@@ -55,10 +55,8 @@ The durable-state build from `docs/PLAN_DURABLE.md` is built.
 - `npm run dev` starts the backend on port 8000, the agent service on port 8002 and the dashboard on http://localhost:5173. It passes `.env` to the Python processes.
 - `npm run seed` empties every table and reloads the queue, policies and customers from `data/` while `npm run dev` is running.
 - Run the agent from the command line while the backend is running:
-  - `uv run -m agent` recovers any in-progress or stopped work, then works the waiting claims in a run.
-  - `uv run -m agent --limit 5` caps newly started claims at five.
-  - `uv run -m agent CLM-1001` works one claim.
-- Environment settings: `UNDERCOVER_DB` (default `undercover.db`), `UNDERCOVER_CHECKPOINTS` (default `checkpoints.db`), `UNDERCOVER_AGENT` (default `http://127.0.0.1:8002`), `MODEL_NAME` (default `deepseek/deepseek-v4.1-flash`).
+  - `uv run -m agent CLM-1001` works one claim with no run id.
+- Environment settings: `UNDERCOVER_DB` (default `undercover.db`), `UNDERCOVER_CHECKPOINTS` (default `checkpoints.db`), `UNDERCOVER_AGENT` (default `http://127.0.0.1:8002`), `MODEL_NAME` (default `openai/gpt-6-luna`).
 - To start from fresh data, run `npm run seed` (or stop everything and delete `undercover.db` and `checkpoints.db`).
 - `npm run check` runs every check.
 

@@ -47,8 +47,9 @@ def backend(monkeypatch):
 
 
 def paused_overlimit(client, claim_id="CLM-1001"):
-    claim.run(
+    claim.work_claim(
         claim_id,
+        None,
         stub(
             tool_call(
                 "record_decision",
@@ -75,7 +76,7 @@ def paused_overlimit(client, claim_id="CLM-1001"):
 def crash_mid_claim():
     crash = CrashModel(messages=iter([tool_call("get_claim", claim_id="CLM-1001")]))
     with pytest.raises(KeyboardInterrupt):
-        claim.run_and_release("CLM-1001", crash)
+        claim.work_claim("CLM-1001", None, crash)
     current = main.call("GET", "/api/claims/CLM-1001")
     assert current["status"] == "in_progress"
     return current
@@ -90,6 +91,21 @@ def counts():
         )
     finally:
         conn.close()
+
+
+def create_dispatch():
+    return main.call(
+        "POST",
+        "/api/runs",
+        {
+            "kind": "dispatch",
+            "n": 3,
+            "set_name": None,
+            "tiny": False,
+            "model": "openai/gpt-6-luna",
+            "reasoning_effort": "low",
+        },
+    )
 
 
 def test_resume_endpoint_pays_a_signed_off_claim_once(client, monkeypatch):
@@ -127,21 +143,52 @@ def test_service_startup_picks_up_a_signed_off_claim(client):
     assert counts() == (1, 1)
 
 
+def test_service_startup_stops_running_runs_and_leaves_mid_work_claims(client):
+    run = create_dispatch()
+    crashed = crash_mid_claim()
+    with TestClient(service.app):
+        for _ in range(100):
+            conn = db.connect()
+            try:
+                status = conn.execute(
+                    "SELECT status FROM runs WHERE run_id = ?", (run["run_id"],)
+                ).fetchone()["status"]
+            finally:
+                conn.close()
+            if status == "stopped":
+                break
+            time.sleep(0.02)
+    conn = db.connect()
+    try:
+        stopped = conn.execute(
+            "SELECT status, finished_at FROM runs WHERE run_id = ?",
+            (run["run_id"],),
+        ).fetchone()
+    finally:
+        conn.close()
+    assert stopped["status"] == "stopped"
+    assert stopped["finished_at"]
+    record = main.call("GET", "/api/claims/CLM-1001")
+    assert record["status"] == "in_progress"
+    assert record["attempts"] == 0
+    assert record["thread_id"] == crashed["thread_id"]
+
+
 def test_service_recovery_retries_when_the_backend_is_not_ready(client, monkeypatch):
     paused = paused_overlimit(client)
     original = main.call
-    attempts = {"claims": 0}
+    attempts = {"stop": 0}
 
     def flaky(method: str, path: str, body: Any = None) -> Any:
-        if method == "GET" and path == "/api/claims" and attempts["claims"] == 0:
-            attempts["claims"] += 1
+        if method == "POST" and path == "/api/runs/stop" and attempts["stop"] == 0:
+            attempts["stop"] += 1
             raise RuntimeError("backend not ready")
         return original(method, path, body)
 
     monkeypatch.setattr(main, "call", flaky)
     monkeypatch.setattr(service.time, "sleep", lambda _: None)
     service.recover_with_retry()
-    assert attempts["claims"] == 1
+    assert attempts["stop"] == 1
     record = main.call("GET", "/api/claims/CLM-1001")
     assert record["status"] == "decided"
     assert record["thread_id"] == paused["thread_id"]
@@ -149,7 +196,7 @@ def test_service_recovery_retries_when_the_backend_is_not_ready(client, monkeypa
     assert counts() == (1, 1)
 
 
-def test_service_resumes_a_stopped_claim_on_the_same_thread(client, monkeypatch):
+def test_service_can_resume_a_stopped_claim_on_the_same_thread(client, monkeypatch):
     crashed = crash_mid_claim()
     continuation = stub(
         tool_call(
@@ -181,7 +228,7 @@ def test_service_resumes_a_stopped_claim_on_the_same_thread(client, monkeypatch)
 
 
 def test_service_failed_resume_releases_the_claim_to_the_queue(client, monkeypatch):
-    crashed = crash_mid_claim()
+    crash_mid_claim()
     monkeypatch.setattr(main, "model", lambda: FailingModel(messages=iter([])))
     service.resume_now("CLM-1001")
     failed = main.call("GET", "/api/claims/CLM-1001")
@@ -201,11 +248,11 @@ def test_service_failed_resume_releases_the_claim_to_the_queue(client, monkeypat
         ),
         AIMessage(content="Decided: decline."),
     )
-    claim.run("CLM-1001", fresh)
+    claim.work_claim("CLM-1001", None, fresh)
     record = main.call("GET", "/api/claims/CLM-1001")
     assert record["status"] == "decided"
     assert record["attempts"] == 1
-    assert record["thread_id"] != crashed["thread_id"]
+    assert record["payment"] is None
 
 
 def test_concurrent_resumes_for_one_claim_are_serialized(client, monkeypatch):
@@ -227,6 +274,13 @@ def test_concurrent_resumes_for_one_claim_are_serialized(client, monkeypatch):
     assert record["thread_id"] == paused["thread_id"]
     assert record["payment"]["amount"] == 1500
     assert counts() == (1, 1)
+
+
+def test_service_marks_claims_it_is_resuming(client):
+    with service.resuming("CLM-1001"):
+        assert service.is_resuming("CLM-1001")
+        assert not service.is_resuming("CLM-1002")
+    assert not service.is_resuming("CLM-1001")
 
 
 def test_health(monkeypatch):

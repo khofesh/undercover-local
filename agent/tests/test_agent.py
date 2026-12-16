@@ -130,14 +130,15 @@ def step_key(step):
 
 def saved_state(claim_id="CLM-1001"):
     record = claim_record(claim_id)
-    graph = claim.build_graph(
-        StubModel(messages=iter([])), "Instructions.", checkpoints.saver()
-    )
-    return graph.get_state({"configurable": {"thread_id": record["thread_id"]}})
+    with checkpoints.opened() as checkpointer:
+        graph = claim.build_graph(
+            StubModel(messages=iter([])), "Instructions.", checkpointer
+        )
+        return graph.get_state({"configurable": {"thread_id": record["thread_id"]}})
 
 
 def test_approval_within_the_limit_is_decided_and_paid_once():
-    reply = claim.run("CLM-1001", decide("approve", 420))
+    reply = claim.work_claim("CLM-1001", None, decide("approve", 420))
     assert reply == "Decided: approve."
     record = claim_record()
     assert record["status"] == "decided"
@@ -154,7 +155,7 @@ def test_approval_within_the_limit_is_decided_and_paid_once():
 
 
 def test_approval_over_the_limit_stops_at_the_interrupt_without_payment():
-    reply = claim.run("CLM-1001", decide("approve", 1500))
+    reply = claim.work_claim("CLM-1001", None, decide("approve", 1500))
     assert reply == "Decided: approve."
     record = claim_record()
     assert record["status"] == "awaiting_signoff"
@@ -171,7 +172,7 @@ def test_approval_over_the_limit_stops_at_the_interrupt_without_payment():
 
 @pytest.mark.parametrize("decision", ["decline", "refer"])
 def test_decline_and_refer_are_decided_with_no_payment(decision):
-    reply = claim.run("CLM-1001", decide(decision, 300))
+    reply = claim.work_claim("CLM-1001", None, decide(decision, 300))
     assert reply == f"Decided: {decision}."
     record = claim_record()
     assert record["status"] == "decided"
@@ -181,7 +182,7 @@ def test_decline_and_refer_are_decided_with_no_payment(decision):
 
 
 def test_every_step_is_recorded_in_order_including_calculate_payout():
-    claim.run("CLM-1001", decide("decline", 0))
+    claim.work_claim("CLM-1001", None, decide("decline", 0))
     steps = [step_key(s) for s in claim_record()["steps"]]
     expected = []
     for name in [
@@ -211,7 +212,7 @@ def test_every_step_is_recorded_in_order_including_calculate_payout():
 
 
 def test_reading_step_names_the_document_and_section():
-    claim.run("CLM-1001", decide("decline", 0))
+    claim.work_claim("CLM-1001", None, decide("decline", 0))
     readings = [s["text"] for s in claim_record()["steps"] if s["kind"] == "reading"]
     assert readings == ["Claims manual: 9. Repeat claims"]
 
@@ -237,7 +238,7 @@ def test_tool_errors_and_refused_decisions_go_back_to_the_model():
         ),
         AIMessage(content="Decided: approve."),
     )
-    claim.run("CLM-1001", model)
+    claim.work_claim("CLM-1001", None, model)
     record = claim_record()
     assert record["status"] == "decided"
     assert record["payment"]["amount"] == 420
@@ -259,8 +260,9 @@ def test_tool_errors_and_refused_decisions_go_back_to_the_model():
 
 
 def test_a_failed_model_call_is_retried():
-    reply = claim.run(
+    reply = claim.work_claim(
         "CLM-1001",
+        None,
         FailOnceModel(messages=decide("decline", 0).messages),
     )
     assert reply == "Decided: decline."
@@ -270,7 +272,7 @@ def test_a_failed_model_call_is_retried():
 def test_the_call_limit_stops_a_runaway_claim_after_30_calls():
     runaway = stub(*[tool_call("get_claim", claim_id="CLM-1001") for _ in range(50)])
     with pytest.raises(ModelCallLimitExceededError):
-        claim.run_and_release("CLM-1001", runaway)
+        claim.work_claim("CLM-1001", None, runaway)
     record = claim_record()
     assert record["status"] == "waiting"
     assert record["attempts"] == 1
@@ -280,7 +282,7 @@ def test_the_call_limit_stops_a_runaway_claim_after_30_calls():
 
 def test_finishing_without_a_decision_raises_and_releases():
     with pytest.raises(RuntimeError, match="without recording a decision"):
-        claim.run_and_release("CLM-1001", stub(AIMessage(content="I am not sure.")))
+        claim.work_claim("CLM-1001", None, stub(AIMessage(content="I am not sure.")))
     record = claim_record()
     assert record["status"] == "waiting"
     assert record["attempts"] == 1
@@ -288,16 +290,10 @@ def test_finishing_without_a_decision_raises_and_releases():
     assert "without recording a decision" in record["steps"][-1]["text"]
 
 
-def test_finishing_without_a_decision_leaves_the_claim_in_progress():
-    with pytest.raises(RuntimeError, match="without recording a decision"):
-        claim.run("CLM-1001", stub(AIMessage(content="I am not sure.")))
-    assert claim_record()["status"] == "in_progress"
-
-
 def test_crash_and_resume_continues_on_the_same_thread():
     crash = CrashModel(messages=iter([tool_call("get_claim", claim_id="CLM-1001")]))
     with pytest.raises(KeyboardInterrupt):
-        claim.run_and_release("CLM-1001", crash)
+        claim.work_claim("CLM-1001", None, crash)
     crashed = claim_record()
     assert crashed["status"] == "in_progress"
     assert crashed["attempts"] == 0
@@ -319,7 +315,7 @@ def test_crash_and_resume_continues_on_the_same_thread():
         ),
         AIMessage(content="Decided: approve."),
     )
-    reply = claim.resume("CLM-1001", continuation)
+    reply = claim.work_claim("CLM-1001", None, continuation)
     assert reply == "Decided: approve."
     record = claim_record()
     assert record["status"] == "decided"
@@ -337,7 +333,7 @@ def test_crash_and_resume_continues_on_the_same_thread():
 
 def test_a_failed_claim_starts_fresh_on_a_new_thread():
     with pytest.raises(RuntimeError, match="model unavailable"):
-        claim.run_and_release("CLM-1001", FailingModel(messages=iter([])))
+        claim.work_claim("CLM-1001", None, FailingModel(messages=iter([])))
     failed = claim_record()
     assert failed["status"] == "waiting"
     assert failed["attempts"] == 1
@@ -359,7 +355,7 @@ def test_a_failed_claim_starts_fresh_on_a_new_thread():
             ]
         )
     )
-    claim.run_and_release("CLM-1001", fresh)
+    claim.work_claim("CLM-1001", None, fresh)
     record = claim_record()
     assert record["status"] == "decided"
     assert record["attempts"] == 1
@@ -377,7 +373,7 @@ def test_checkpoints_use_undercover_checkpoints_and_stay_in_tmp_path(tmp_path):
         assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30000
     finally:
         conn.close()
-    claim.run("CLM-1001", decide("decline", 0))
+    claim.work_claim("CLM-1001", None, decide("decline", 0))
     assert (tmp_path / "checkpoints.db").exists()
 
 
@@ -396,7 +392,7 @@ def test_instructions_come_from_the_backend(monkeypatch):
     monkeypatch.setattr(
         db,
         "instructions",
-        lambda: {"queue": "Queue instructions.", "claim": "Served instructions."},
+        lambda: {"claim": "Served instructions."},
     )
     model = stub(AIMessage(content="Done."))
     seen = []
@@ -408,7 +404,7 @@ def test_instructions_come_from_the_backend(monkeypatch):
 
     monkeypatch.setattr(model, "_generate", spy)
     with pytest.raises(RuntimeError, match="without recording a decision"):
-        claim.run("CLM-1001", model)
+        claim.work_claim("CLM-1001", None, model)
     assert seen == ["Served instructions."]
 
 
@@ -490,7 +486,7 @@ def test_model_calls_record_exact_tokens_and_cost_with_no_run_id():
         ),
         with_usage(AIMessage(content="Decided: approve."), 30, 4, 34, 0.003),
     )
-    assert claim.run("CLM-1001", model) == "Decided: approve."
+    assert claim.work_claim("CLM-1001", None, model) == "Decided: approve."
     conn = db.connect()
     try:
         rows = [
@@ -532,7 +528,7 @@ def test_work_time_excludes_the_signoff_wait_and_records_resume_with_no_run(
         ),
         with_usage(AIMessage(content="Decided: approve."), 20, 3, 23, 0.002),
     )
-    claim.run("CLM-1001", model, run_id="RUN-time")
+    claim.work_claim("CLM-1001", "RUN-time", model)
     assert claim_record()["status"] == "awaiting_signoff"
     assert len(work_rows()) == 1
     assert work_rows()[0]["run_id"] == "RUN-time"
@@ -546,7 +542,7 @@ def test_work_time_excludes_the_signoff_wait_and_records_resume_with_no_run(
         == 200
     )
     assert claim_record()["status"] == "in_progress"
-    claim.resume("CLM-1001", stub(AIMessage(content="unused")))
+    claim.work_claim("CLM-1001", None, stub(AIMessage(content="unused")))
     record = claim_record()
     assert record["status"] == "decided"
     assert record["payment"]["amount"] == 1500
@@ -559,10 +555,10 @@ def test_work_time_excludes_the_signoff_wait_and_records_resume_with_no_run(
 
 def test_a_failed_attempt_records_its_seconds_with_its_run():
     with pytest.raises(RuntimeError, match="model unavailable"):
-        claim.run_and_release(
+        claim.work_claim(
             "CLM-1001",
+            "RUN-failed",
             FailingModel(messages=iter([])),
-            run_id="RUN-failed",
         )
     rows = work_rows()
     assert len(rows) == 1
@@ -574,14 +570,14 @@ def test_a_failed_attempt_records_its_seconds_with_its_run():
 def test_run_agent_route(client, monkeypatch):
     calls = []
 
-    def fake(claim_id, thread_id):
-        calls.append((claim_id, thread_id))
+    def fake(claim_id, run_id=None):
+        calls.append((claim_id, run_id))
 
-    monkeypatch.setattr(claim, "run_started_and_release", fake)
+    monkeypatch.setattr(claim, "work_claim", fake)
     response = client.post("/api/claims/CLM-1001/run")
     assert response.status_code == 202
     thread_id = response.json()["thread_id"]
-    assert calls == [("CLM-1001", thread_id)]
+    assert calls == [("CLM-1001", None)]
     record = client.get("/api/claims/CLM-1001").json()
     assert record["status"] == "in_progress"
     assert record["thread_id"] == thread_id
@@ -590,42 +586,25 @@ def test_run_agent_route(client, monkeypatch):
 
 def test_cli_one_claim(monkeypatch, capsys):
     monkeypatch.setattr(
-        cli.claim, "run", lambda claim_id, llm=None, run_id=None: "Approved."
+        cli.claim, "work_claim", lambda claim_id, run_id=None: "Approved."
     )
     cli.main(["CLM-1001"])
     assert capsys.readouterr().out == "CLM-1001: Approved.\n"
 
 
 def test_cli_one_claim_failure(monkeypatch, capsys):
-    released = []
-
-    def fail(claim_id, llm=None, run_id=None):
+    def fail(claim_id, run_id=None):
         raise RuntimeError("model unavailable")
 
-    monkeypatch.setattr(cli.claim, "run", fail)
-    monkeypatch.setattr(cli.claim, "fail", lambda *args: released.append(args))
+    monkeypatch.setattr(cli.claim, "work_claim", fail)
     cli.main(["CLM-1001"])
-    assert released[0][0] == "CLM-1001"
     assert "CLM-1001: failed: model unavailable" in capsys.readouterr().out
 
 
-def test_cli_runs_the_queue(monkeypatch, capsys):
-    claims = [
-        {"claim_id": "CLM-1001", "status": "waiting"},
-        {"claim_id": "CLM-1002", "status": "waiting"},
-    ]
-    monkeypatch.setattr(cli, "call", lambda *args: claims)
-    monkeypatch.setattr(cli, "run_queue", lambda limit, thread: f"Worked {limit}.")
-    cli.main([])
-    assert capsys.readouterr().out == "Worked 2.\n"
-
-
-def test_cli_limit(monkeypatch, capsys):
-    claims = [{"claim_id": "CLM-1001", "status": "waiting"}]
-    monkeypatch.setattr(cli, "call", lambda *args: claims)
-    monkeypatch.setattr(cli, "run_queue", lambda limit, thread: f"Worked {limit}.")
-    cli.main(["--limit", "1"])
-    assert capsys.readouterr().out == "Worked 1.\n"
+def test_cli_requires_a_claim_id(capsys):
+    with pytest.raises(SystemExit):
+        cli.main([])
+    assert "claim_id" in capsys.readouterr().err
 
 
 def test_cli_help(capsys):
@@ -633,4 +612,3 @@ def test_cli_help(capsys):
         cli.main(["--help"])
     output = capsys.readouterr().out
     assert "claim_id" in output
-    assert "--limit" in output

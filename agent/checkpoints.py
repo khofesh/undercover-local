@@ -2,6 +2,8 @@
 
 import os
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
@@ -24,3 +26,15 @@ def saver(conn: sqlite3.Connection | None = None) -> SqliteSaver:
     checkpointer = SqliteSaver(conn or connect())
     checkpointer.setup()
     return checkpointer
+
+
+@contextmanager
+def opened() -> Iterator[SqliteSaver]:
+    """Open a checkpointer on its own connection and close it when the run ends."""
+    conn = connect()
+    try:
+        checkpointer = SqliteSaver(conn)
+        checkpointer.setup()
+        yield checkpointer
+    finally:
+        conn.close()

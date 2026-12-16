@@ -1,0 +1,119 @@
+"""The dispatcher: a no-model graph that fans claims out to claim agents."""
+
+from typing import Any, TypedDict, cast
+
+from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
+from langgraph.errors import NodeError
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import RetryPolicy, Send
+
+from agent import claim, main, service
+
+RATE_LIMIT_ERRORS = (ModelRateLimitError, ModelTimeoutError)
+RETRY_POLICY = RetryPolicy(max_attempts=3, retry_on=RATE_LIMIT_ERRORS)
+
+
+class Dispatch(TypedDict):
+    """What the dispatcher keeps for one run."""
+
+    claims: list[str]
+
+
+def dispatch_claims() -> list[str]:
+    """Choose queue claims waiting or in progress, oldest submitted first."""
+    claims = main.call("GET", "/api/claims")
+    return [
+        record["claim_id"]
+        for record in sorted(
+            (
+                record
+                for record in claims
+                if record["status"] in ("waiting", "in_progress")
+                and not service.is_resuming(record["claim_id"])
+            ),
+            key=lambda record: (record["submitted_on"], record["claim_id"]),
+        )
+    ]
+
+
+def evaluation_claims(claim_ids: list[str]) -> list[str]:
+    """Choose an evaluation's copies that are waiting or in progress."""
+    chosen: list[str] = []
+    for claim_id in claim_ids:
+        record = main.call("GET", f"/api/claims/{claim_id}")
+        if record["status"] in ("waiting", "in_progress"):
+            chosen.append(claim_id)
+    return chosen
+
+
+def list_node(run_id: str, claim_ids: list[str] | None):
+    """Build the list node that chooses a dispatch's or evaluation's claims."""
+
+    def list_claims(state: Dispatch) -> dict[str, Any]:
+        del state
+        if claim_ids is None:
+            chosen = dispatch_claims()
+            main.call(
+                "PUT",
+                f"/api/runs/{run_id}/claims",
+                {"claim_ids": chosen},
+            )
+        else:
+            chosen = evaluation_claims(claim_ids)
+        return {"claims": chosen}
+
+    return list_claims
+
+
+def fan_out(state: Dispatch) -> list[Send]:
+    """Send each chosen claim to a claim agent."""
+    return [Send("work_claim", claim_id) for claim_id in state["claims"]]
+
+
+def work_node(run_id: str):
+    """Build the worker node for one run."""
+
+    def work_claim(claim_id: str) -> dict[str, Any]:
+        try:
+            claim.work_claim(claim_id, run_id)
+        except RATE_LIMIT_ERRORS:
+            raise
+        except Exception:
+            current = main.call("GET", f"/api/claims/{claim_id}")
+            if current["status"] != "waiting":
+                return {}
+            try:
+                claim.work_claim(claim_id, run_id)
+            except RATE_LIMIT_ERRORS:
+                raise
+            except Exception:
+                return {}
+        return {}
+
+    return work_claim
+
+
+def leave_in_progress(_: Any, error: NodeError) -> dict[str, Any]:
+    """Leave a claim in progress for the next dispatch when retries run out."""
+    return {}
+
+
+def build(run_id: str, claim_ids: list[str] | None = None) -> Any:
+    """Compile the dispatcher graph for one dispatch or evaluation."""
+    builder = StateGraph(Dispatch)
+    builder.add_node("list_claims", list_node(run_id, claim_ids))
+    builder.add_node(
+        "work_claim",
+        cast("Any", work_node(run_id)),
+        retry_policy=RETRY_POLICY,
+        error_handler=cast("Any", leave_in_progress),
+    )
+    builder.add_edge(START, "list_claims")
+    builder.add_conditional_edges("list_claims", fan_out, ["work_claim"])
+    builder.add_edge("work_claim", END)
+    return builder.compile()
+
+
+def run(run_id: str, n: int, claim_ids: list[str] | None = None) -> None:
+    """Run the dispatcher with up to n claim agents working at once."""
+    build(run_id, claim_ids).invoke({}, {"max_concurrency": n})

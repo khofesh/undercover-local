@@ -91,22 +91,22 @@ Change the default model and add the backend usage records and the claim agent's
 
 Build `agent/dispatcher.py`, the single `claim.work_claim` harness function, each claim's own saver connection, the new run tables/operations and the claim trace tags; remove the queue agent and the to-do list.
 
-- [ ] Backend `runs` and `run_claims` tables and `create_run`, `set_run_claims`, `finish_run`, `stop_running_runs` operations work, the old queue-run and to-do operations are gone, `todos` is dropped, and seeding clears the new tables.
-- [ ] `agent/dispatcher.py` is a no-model LangGraph graph: `list_claims` picks `waiting` and `in_progress` queue claims oldest `submitted_on` first (or an evaluation's waiting/in-progress copies), `fan_out` sends one `Send` per claim, the worker runs with `max_concurrency` N and calls only `claim.work_claim(claim_id, run_id)`. It saves no dispatcher checkpoints and each claim keeps its own thread. A dispatch never selects evaluation copies.
-- [ ] The worker has `RetryPolicy(retry_on=(ModelRateLimitError, ModelTimeoutError))` and an `error_handler`. The harness lets those two errors through without releasing the claim; when retries run out the error handler leaves the claim `in_progress` and the dispatch finishes. Any other error releases the claim through `claim.fail`; the worker tries a released waiting claim once more in the same dispatch, and a second failure refers it as today. No claim is decided or paid twice.
-- [ ] `agent/checkpoints.py` opens a saver on its own connection (WAL and 30-second busy timeout) per claim run and closes it when the run ends; `agent/service.py` no longer shares one saver across claims. A concurrent swarm test has no `database is locked`.
-- [ ] The claim trace metadata carries `run_id` and `langfuse_tags: [run_id]` when worked in a run, and no run tag when worked alone, while keeping its own session equal to its thread id. A fake-Langfuse test checks the propagated tags and metadata.
-- [ ] Delete `agent/queue.py` and its queue middleware/instructions (`backend/instructions/queue.md`), remove `write_todos` and its end-to-end test, and remove `uv run -m agent` without a claim id; `uv run -m agent CLM-1001` and the claim page's "Run the agent" still work one claim with no run id. `get_instructions` returns only the claim instructions.
-- [ ] `agent/service.py` startup marks running runs stopped and resumes only claims with a saved sign-off; it tracks claims it is resuming after a sign-off, and a dispatch skips a claim in that state.
-- [ ] Stub-model tests cover each behavior the brief names:
-  - [ ] never more than N claims worked at once (the test records concurrent workers and their start times);
-  - [ ] a claim that hits a rate limit (or timeout) after a step carries on as the same attempt and thread with one decision, and its cost/time records stay in that run;
-  - [ ] when rate-limit retries run out, the claim stays `in_progress` for the next dispatch and the dispatch still finishes;
-  - [ ] a claim that fails with another error goes back to `waiting` and is tried once more in the same dispatch; a second failure refers it with no payment;
-  - [ ] a bad claim never stops the dispatch; no claim is decided or paid twice;
-  - [ ] a stopped dispatch's `in_progress` claim is carried on by the next dispatch with the same thread, the same attempts and one decision, and new usage is recorded with the new run;
-  - [ ] a claim held for sign-off stops at its interrupt without blocking the dispatch.
-- [ ] `npm run check:python` passes.
+- [x] Backend `runs` and `run_claims` tables and `create_run`, `set_run_claims`, `finish_run`, `stop_running_runs` operations work, the old queue-run and to-do operations are gone, `todos` is dropped, and seeding clears the new tables.
+- [x] `agent/dispatcher.py` is a no-model LangGraph graph: `list_claims` picks `waiting` and `in_progress` queue claims oldest `submitted_on` first (or an evaluation's waiting/in-progress copies), `fan_out` sends one `Send` per claim, the worker runs with `max_concurrency` N and calls only `claim.work_claim(claim_id, run_id)`. It saves no dispatcher checkpoints and each claim keeps its own thread. A dispatch never selects evaluation copies.
+- [x] The worker has `RetryPolicy(retry_on=(ModelRateLimitError, ModelTimeoutError))` and an `error_handler`. The harness lets those two errors through without releasing the claim; when retries run out the error handler leaves the claim `in_progress` and the dispatch finishes. Any other error releases the claim through `claim.fail`; the worker tries a released waiting claim once more in the same dispatch, and a second failure refers it as today. No claim is decided or paid twice.
+- [x] `agent/checkpoints.py` opens a saver on its own connection (WAL and 30-second busy timeout) per claim run and closes it when the run ends; `agent/service.py` no longer shares one saver across claims. A concurrent swarm test has no `database is locked`.
+- [x] The claim trace metadata carries `run_id` and `langfuse_tags: [run_id]` when worked in a run, and no run tag when worked alone, while keeping its own session equal to its thread id. A fake-Langfuse test checks the propagated tags and metadata.
+- [x] Delete `agent/queue.py` and its queue middleware/instructions (`backend/instructions/queue.md`), remove `write_todos` and its end-to-end test, and remove `uv run -m agent` without a claim id; `uv run -m agent CLM-1001` and the claim page's "Run the agent" still work one claim with no run id. `get_instructions` returns only the claim instructions.
+- [x] `agent/service.py` startup marks running runs stopped and resumes only claims with a saved sign-off; it tracks claims it is resuming after a sign-off, and a dispatch skips a claim in that state.
+- [x] Stub-model tests cover each behavior the brief names:
+  - [x] never more than N claims worked at once (the test records concurrent workers and their start times);
+  - [x] a claim that hits a rate limit (or timeout) after a step carries on as the same attempt and thread with one decision, and its cost/time records stay in that run;
+  - [x] when rate-limit retries run out, the claim stays `in_progress` for the next dispatch and the dispatch still finishes;
+  - [x] a claim that fails with another error goes back to `waiting` and is tried once more in the same dispatch; a second failure refers it with no payment;
+  - [x] a bad claim never stops the dispatch; no claim is decided or paid twice;
+  - [x] a stopped dispatch's `in_progress` claim is carried on by the next dispatch with the same thread, the same attempts and one decision, and new usage is recorded with the new run;
+  - [x] a claim held for sign-off stops at its interrupt without blocking the dispatch.
+- [x] `npm run check:python` passes.
 
 ## Phase 3: Starting a dispatch from the dashboard
 

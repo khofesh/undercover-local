@@ -61,8 +61,8 @@ def test_claim_history_has_no_personal_details(client):
 def test_policy_wording_and_instructions(client):
     assert "Policy Wording" in client.get("/api/policy-wording").json()["text"]
     instructions = client.get("/api/instructions").json()
+    assert set(instructions) == {"claim"}
     assert "UnderCover Agent" in instructions["claim"]
-    assert "running the claims queue" in instructions["queue"]
 
 
 def test_sections(client):
