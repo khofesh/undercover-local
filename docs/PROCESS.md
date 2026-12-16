@@ -1,6 +1,6 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend and the dashboard.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, the agent service and the dashboard. `npm run seed` empties the backend database and reloads the queue from `data/` while `npm run dev` is running.
 
 `npm run check` runs every check:
 
@@ -31,11 +31,12 @@ When the last phase is done, run `npm run check` and report the results.
 
 ## Rules
 
-- Add tests with each change. Tests never call a model; use a stub model.
+- Add tests with each change. Tests never call a model and never load `.env`; use a stub model and isolated test databases and checkpoints.
 - Outside a plan, commit each change once you have checked it.
 - Run `npm run check` before you hand work over.
 - Never use `git commit --no-verify`.
 - Never lower a threshold, turn off a rule or exclude a file to get a green run. If a rule looks wrong, stop and ask.
+- Pass `.env` only to `npm run dev` and `npm run seed`; tests must pass with it moved aside.
 - Keep `docs/STATUS.md` up to date.
 - Never push.
 - Don't open `data/evals/` unless you're asked to.

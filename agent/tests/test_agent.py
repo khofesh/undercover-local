@@ -1,13 +1,15 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from pydantic import Field
 
 from agent import __main__ as cli
-from agent import claim, main
+from agent import checkpoints, claim, main
 from backend import db
 from backend.main import app
 
@@ -38,6 +40,28 @@ class FailOnceModel(StubModel):
         return super()._generate(*args, **kwargs)
 
 
+class CrashModel(StubModel):
+    """A chat model that is interrupted on its second call."""
+
+    calls: int = 0
+
+    def _generate(self, *args, **kwargs):
+        self.calls += 1
+        if self.calls == 2:
+            raise KeyboardInterrupt
+        return super()._generate(*args, **kwargs)
+
+
+class RecordingModel(StubModel):
+    """A chat model that remembers the messages it was given."""
+
+    seen: list[list[Any]] = Field(default_factory=list)
+
+    def _generate(self, messages, *args, **kwargs):
+        self.seen.append(list(messages))
+        return super()._generate(messages, *args, **kwargs)
+
+
 @pytest.fixture(autouse=True)
 def backend(monkeypatch):
     monkeypatch.setattr(main, "backend", lambda: TestClient(app))
@@ -51,13 +75,34 @@ def stub(*replies):
     return StubModel(messages=iter(replies))
 
 
-def decide(decision, payout, *then):
-    return stub(
+def decide(decision, payout, *then, calculate=True):
+    calls = [
         tool_call("get_claim", claim_id="CLM-1001"),
         tool_call("get_policy", policy_id="POL-2001"),
         tool_call("get_claim_history", customer_id="CUS-3001"),
         tool_call("list_sections", document="claims_manual"),
         tool_call("read_section", document="claims_manual", section="9"),
+    ]
+    if calculate:
+        calls.append(
+            tool_call(
+                "calculate_payout",
+                policy_id="POL-2001",
+                benefit="trip_delay",
+                lines=[
+                    {
+                        "description": "Hotel",
+                        "amount": payout,
+                        "quantity": 1,
+                        "kind": "expense",
+                        "nights": 0,
+                        "hours": 0,
+                    }
+                ],
+                paid_by_others=0,
+            )
+        )
+    calls.append(
         tool_call(
             "record_decision",
             claim_id="CLM-1001",
@@ -65,14 +110,15 @@ def decide(decision, payout, *then):
             payout=payout,
             reason="The delay is covered.",
             policy_section="Section 3, Trip Delay",
-        ),
-        *then,
-        AIMessage(content=f"Decided: {decision}."),
+        )
     )
+    calls.extend(then)
+    calls.append(AIMessage(content=f"Decided: {decision}."))
+    return stub(*calls)
 
 
-def claim_record():
-    return main.call("GET", "/api/claims/CLM-1001")
+def claim_record(claim_id="CLM-1001"):
+    return main.call("GET", f"/api/claims/{claim_id}")
 
 
 def step_key(step):
@@ -81,44 +127,60 @@ def step_key(step):
     return (step["kind"], step["text"])
 
 
-def test_approve_under_the_limit_and_pay():
-    reply = claim.run(
-        "CLM-1001",
-        "t1",
-        decide("approve", 420, tool_call("pay_claim", claim_id="CLM-1001", amount=420)),
+def saved_state(claim_id="CLM-1001"):
+    record = claim_record(claim_id)
+    graph = claim.build_graph(
+        StubModel(messages=iter([])), "Instructions.", checkpoints.saver()
     )
+    return graph.get_state({"configurable": {"thread_id": record["thread_id"]}})
+
+
+def test_approval_within_the_limit_is_decided_and_paid_once():
+    reply = claim.run("CLM-1001", decide("approve", 420))
     assert reply == "Decided: approve."
     record = claim_record()
     assert record["status"] == "decided"
+    assert record["decision"]["payout"] == 420
     assert record["payment"]["amount"] == 420
-
-
-def test_over_the_limit_payment_is_refused():
-    claim.run(
-        "CLM-1001",
-        "t1",
-        decide(
-            "approve", 1500, tool_call("pay_claim", claim_id="CLM-1001", amount=1500)
-        ),
+    conn = db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 1
+    conn.close()
+    assert not any(
+        step["kind"] == "tool_call" and "pay_claim" in step["text"]
+        for step in record["steps"]
     )
+
+
+def test_approval_over_the_limit_stops_at_the_interrupt_without_payment():
+    reply = claim.run("CLM-1001", decide("approve", 1500))
+    assert reply == "Decided: approve."
     record = claim_record()
     assert record["status"] == "awaiting_signoff"
     assert record["payment"] is None
-    refusal = record["steps"][-2]
-    assert refusal["kind"] == "tool_result"
-    assert "sign-off" in refusal["text"]
+    state = saved_state()
+    assert state.interrupts
+    assert state.interrupts[0].value == {
+        "claim_id": "CLM-1001",
+        "payout": 1500.0,
+        "reason": "The delay is covered.",
+    }
+    assert "approval" in state.next
 
 
-def test_decline():
-    claim.run("CLM-1001", "t1", decide("decline", 0))
+@pytest.mark.parametrize("decision", ["decline", "refer"])
+def test_decline_and_refer_are_decided_with_no_payment(decision):
+    reply = claim.run("CLM-1001", decide(decision, 300))
+    assert reply == f"Decided: {decision}."
     record = claim_record()
     assert record["status"] == "decided"
-    assert record["decision"]["decision"] == "decline"
+    assert record["decision"]["decision"] == decision
+    assert record["decision"]["payout"] == 0
     assert record["payment"] is None
 
 
-def test_every_step_is_recorded_in_order():
-    claim.run("CLM-1001", "t1", decide("decline", 0))
+def test_every_step_is_recorded_in_order_including_calculate_payout():
+    claim.run("CLM-1001", decide("decline", 0))
     steps = [step_key(s) for s in claim_record()["steps"]]
     expected = []
     for name in [
@@ -127,55 +189,206 @@ def test_every_step_is_recorded_in_order():
         "get_claim_history",
         "list_sections",
         "read_section",
+        "calculate_payout",
     ]:
         expected += [("tool_call", name), ("tool_result", name)]
+        if name == "read_section":
+            expected.append(("reading", "Claims manual: 9. Repeat claims"))
     expected += [
-        ("reading", "Claims manual: 9. Repeat claims"),
         ("tool_call", "record_decision"),
         ("tool_result", "record_decision"),
         ("message", "Decided: decline."),
     ]
     assert steps == expected
+    result = next(
+        s["text"]
+        for s in claim_record()["steps"]
+        if s["kind"] == "tool_result" and s["text"].startswith("calculate_payout:")
+    )
+    assert '"calculation":[' in result
+    assert '"payout":0.0' in result
 
 
 def test_reading_step_names_the_document_and_section():
-    claim.run("CLM-1001", "t1", decide("decline", 0))
+    claim.run("CLM-1001", decide("decline", 0))
     readings = [s["text"] for s in claim_record()["steps"] if s["kind"] == "reading"]
     assert readings == ["Claims manual: 9. Repeat claims"]
 
 
-def test_model_error_returns_the_claim_to_the_queue():
-    with pytest.raises(RuntimeError, match="model unavailable"):
-        claim.run_and_release("CLM-1001", "t1", FailingModel(messages=iter([])))
+def test_tool_errors_and_refused_decisions_go_back_to_the_model():
+    model = stub(
+        tool_call("get_claim", claim_id="CLM-0000"),
+        tool_call(
+            "record_decision",
+            claim_id="CLM-1001",
+            decision="approve",
+            payout=420,
+            reason="Covered.",
+            policy_section="Section 3, Trip Delay",
+        ),
+        tool_call(
+            "record_decision",
+            claim_id="CLM-1001",
+            decision="decline",
+            payout=0,
+            reason="Changed mind.",
+            policy_section="Section 4, General Exclusions",
+        ),
+        AIMessage(content="Decided: approve."),
+    )
+    claim.run("CLM-1001", model)
     record = claim_record()
-    assert record["status"] == "waiting"
-    assert record["attempts"] == 1
-    assert record["steps"][-1]["kind"] == "error"
+    assert record["status"] == "decided"
+    assert record["payment"]["amount"] == 420
+    results = [s["text"] for s in record["steps"] if s["kind"] == "tool_result"]
+    assert any(text.startswith("get_claim: Error 404") for text in results)
+    assert any(
+        text.startswith("record_decision: Error 409")
+        and "already has a decision" in text
+        for text in results
+    )
+    state = saved_state()
+    tool_errors = [
+        m.text
+        for m in state.values["messages"]
+        if isinstance(m, ToolMessage) and m.name in {"get_claim", "record_decision"}
+    ]
+    assert any("Error 404" in text for text in tool_errors)
+    assert any("Error 409" in text for text in tool_errors)
 
 
-def test_a_failed_call_is_retried():
+def test_a_failed_model_call_is_retried():
     reply = claim.run(
         "CLM-1001",
-        "t1",
         FailOnceModel(messages=decide("decline", 0).messages),
     )
     assert reply == "Decided: decline."
     assert claim_record()["status"] == "decided"
 
 
-def test_the_call_limit_stops_a_runaway_claim():
+def test_the_call_limit_stops_a_runaway_claim_after_30_calls():
     runaway = stub(*[tool_call("get_claim", claim_id="CLM-1001") for _ in range(50)])
     with pytest.raises(ModelCallLimitExceededError):
-        claim.run_and_release("CLM-1001", "t1", runaway)
+        claim.run_and_release("CLM-1001", runaway)
     record = claim_record()
     assert record["status"] == "waiting"
     assert record["attempts"] == 1
+    calls = [s for s in record["steps"] if s["kind"] == "tool_call"]
+    assert len(calls) == 30
 
 
-def test_finishing_without_a_decision_raises():
+def test_finishing_without_a_decision_raises_and_releases():
     with pytest.raises(RuntimeError, match="without recording a decision"):
-        claim.run("CLM-1001", "t1", stub(AIMessage(content="I am not sure.")))
+        claim.run_and_release("CLM-1001", stub(AIMessage(content="I am not sure.")))
+    record = claim_record()
+    assert record["status"] == "waiting"
+    assert record["attempts"] == 1
+    assert record["steps"][-1]["kind"] == "error"
+    assert "without recording a decision" in record["steps"][-1]["text"]
+
+
+def test_finishing_without_a_decision_leaves_the_claim_in_progress():
+    with pytest.raises(RuntimeError, match="without recording a decision"):
+        claim.run("CLM-1001", stub(AIMessage(content="I am not sure.")))
     assert claim_record()["status"] == "in_progress"
+
+
+def test_crash_and_resume_continues_on_the_same_thread():
+    crash = CrashModel(messages=iter([tool_call("get_claim", claim_id="CLM-1001")]))
+    with pytest.raises(KeyboardInterrupt):
+        claim.run_and_release("CLM-1001", crash)
+    crashed = claim_record()
+    assert crashed["status"] == "in_progress"
+    assert crashed["attempts"] == 0
+    thread_id = crashed["thread_id"]
+    before = [step_key(s) for s in crashed["steps"]]
+    assert before == [
+        ("tool_call", "get_claim"),
+        ("tool_result", "get_claim"),
+    ]
+
+    continuation = stub(
+        tool_call(
+            "record_decision",
+            claim_id="CLM-1001",
+            decision="approve",
+            payout=420,
+            reason="Covered.",
+            policy_section="Section 3, Trip Delay",
+        ),
+        AIMessage(content="Decided: approve."),
+    )
+    reply = claim.resume("CLM-1001", continuation)
+    assert reply == "Decided: approve."
+    record = claim_record()
+    assert record["status"] == "decided"
+    assert record["thread_id"] == thread_id
+    assert record["attempts"] == 0
+    assert record["payment"]["amount"] == 420
+    steps = [step_key(s) for s in record["steps"]]
+    assert steps.count(("tool_call", "get_claim")) == 1
+    assert steps.count(("tool_call", "record_decision")) == 1
+    conn = db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0] == 1
+    conn.close()
+
+
+def test_a_failed_claim_starts_fresh_on_a_new_thread():
+    with pytest.raises(RuntimeError, match="model unavailable"):
+        claim.run_and_release("CLM-1001", FailingModel(messages=iter([])))
+    failed = claim_record()
+    assert failed["status"] == "waiting"
+    assert failed["attempts"] == 1
+    old_thread = failed["thread_id"]
+    assert old_thread
+
+    fresh = RecordingModel(
+        messages=iter(
+            [
+                tool_call(
+                    "record_decision",
+                    claim_id="CLM-1001",
+                    decision="decline",
+                    payout=0,
+                    reason="Not covered.",
+                    policy_section="Section 4, General Exclusions",
+                ),
+                AIMessage(content="Decided: decline."),
+            ]
+        )
+    )
+    claim.run_and_release("CLM-1001", fresh)
+    record = claim_record()
+    assert record["status"] == "decided"
+    assert record["attempts"] == 1
+    assert record["thread_id"] != old_thread
+    first_messages = fresh.seen[0]
+    assert [type(m) for m in first_messages] == [SystemMessage, HumanMessage]
+    assert all(not isinstance(m, ToolMessage) for m in first_messages)
+
+
+def test_checkpoints_use_undercover_checkpoints_and_stay_in_tmp_path(tmp_path):
+    assert checkpoints.path() == str(tmp_path / "checkpoints.db")
+    conn = checkpoints.connect()
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30000
+    finally:
+        conn.close()
+    claim.run("CLM-1001", decide("decline", 0))
+    assert (tmp_path / "checkpoints.db").exists()
+
+
+def test_the_claim_agent_has_no_pay_claim_tool_and_instructions_match():
+    names = {tool.name for tool in claim.TOOLS}
+    assert "pay_claim" not in names
+    assert "calculate_payout" in names
+    assert "record_decision" in names
+    instructions = main.call("GET", "/api/instructions")["claim"]
+    assert "pay_claim" not in instructions
+    assert "sign-off" in instructions
+    assert "system pays" in instructions
 
 
 def test_instructions_come_from_the_backend(monkeypatch):
@@ -194,7 +407,7 @@ def test_instructions_come_from_the_backend(monkeypatch):
 
     monkeypatch.setattr(model, "_generate", spy)
     with pytest.raises(RuntimeError, match="without recording a decision"):
-        claim.run("CLM-1001", "t1", model)
+        claim.run("CLM-1001", model)
     assert seen == ["Served instructions."]
 
 
@@ -212,6 +425,10 @@ def test_agent_never_reads_data():
         assert "evals" not in source.read_text()
 
 
+def test_agent_main_does_not_load_dotenv_on_import():
+    assert "load_dotenv" not in Path(main.__file__).read_text()
+
+
 def test_model_name(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.delenv("MODEL_NAME", raising=False)
@@ -225,20 +442,24 @@ def test_model_name(monkeypatch):
 def test_run_agent_route(client, monkeypatch):
     calls = []
 
-    def fake_run(claim_id, thread_id):
+    def fake(claim_id, thread_id):
         calls.append((claim_id, thread_id))
-        client.post(f"/api/claims/{claim_id}/start")
 
-    monkeypatch.setattr(claim, "run_and_release", fake_run)
+    monkeypatch.setattr(claim, "run_started_and_release", fake)
     response = client.post("/api/claims/CLM-1001/run")
     assert response.status_code == 202
-    assert calls == [("CLM-1001", response.json()["thread_id"])]
-    assert client.get("/api/claims/CLM-1001").json()["status"] == "in_progress"
+    thread_id = response.json()["thread_id"]
+    assert calls == [("CLM-1001", thread_id)]
+    record = client.get("/api/claims/CLM-1001").json()
+    assert record["status"] == "in_progress"
+    assert record["thread_id"] == thread_id
     assert client.post("/api/claims/CLM-1001/run").status_code == 409
 
 
 def test_cli_one_claim(monkeypatch, capsys):
-    monkeypatch.setattr(cli.claim, "run", lambda claim_id, thread_id: "Approved.")
+    monkeypatch.setattr(
+        cli.claim, "run", lambda claim_id, llm=None, run_id=None: "Approved."
+    )
     cli.main(["CLM-1001"])
     assert capsys.readouterr().out == "CLM-1001: Approved.\n"
 
@@ -246,7 +467,7 @@ def test_cli_one_claim(monkeypatch, capsys):
 def test_cli_one_claim_failure(monkeypatch, capsys):
     released = []
 
-    def fail(claim_id, thread_id):
+    def fail(claim_id, llm=None, run_id=None):
         raise RuntimeError("model unavailable")
 
     monkeypatch.setattr(cli.claim, "run", fail)

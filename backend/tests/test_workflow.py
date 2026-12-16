@@ -1,6 +1,6 @@
 import pytest
 
-from backend import db
+from backend import db, seed
 
 DECISION = {"reason": "Covered.", "policy_section": "Section 3, Trip Delay"}
 
@@ -83,7 +83,50 @@ def test_approve_under_the_limit_and_pay(client):
     assert claim["decision"]["policy_section"] == "Section 3, Trip Delay"
     paid = pay(client, 420).json()
     assert paid["payment"]["amount"] == 420
-    assert pay(client, 420).status_code == 409
+    assert paid["status"] == "decided"
+    again = pay(client, 420)
+    assert again.status_code == 200
+    assert again.json()["payment"] == paid["payment"]
+    assert pay(client, 421).status_code == 409
+    conn = db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0] == 1
+    conn.close()
+
+
+def test_identical_decision_is_done_once(client):
+    start(client)
+    first = decide(client, "approve", 420)
+    assert first.status_code == 200
+    again = decide(client, "approve", 420)
+    assert again.status_code == 200
+    assert again.json()["decision"] == first.json()["decision"]
+    assert decide(client, "decline", 0).status_code == 409
+    assert decide(client, "approve", 500).status_code == 409
+    conn = db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 1
+    conn.close()
+
+
+def test_decision_after_payment_is_still_refused_when_different(client):
+    start(client)
+    decide(client, "approve", 420)
+    pay(client, 420)
+    assert decide(client, "approve", 420).status_code == 200
+    assert decide(client, "decline", 0).status_code == 409
+
+
+def test_every_start_gets_a_fresh_thread_id_and_reseed_does_not_reuse_one(client):
+    first = start(client).json()
+    assert first["thread_id"]
+    assert client.get("/api/claims/CLM-1001").json()["thread_id"] == first["thread_id"]
+    release(client, "Stopped.")
+    second = start(client).json()
+    assert second["thread_id"] != first["thread_id"]
+
+    seed.run()
+    assert client.get("/api/claims/CLM-1001").json()["thread_id"] is None
+    third = start(client).json()
+    assert third["thread_id"] not in {first["thread_id"], second["thread_id"]}
 
 
 def test_approve_at_the_limit_needs_no_sign_off(client):
@@ -101,12 +144,25 @@ def test_over_the_limit_waits_for_sign_off(client):
     assert client.get("/api/claims/CLM-1001").json()["payment"] is None
 
     claim = sign_off(client).json()
-    assert claim["status"] == "decided"
-    assert claim["payment"]["amount"] == 1500
+    assert claim["status"] == "in_progress"
+    assert claim["payment"] is None
     assert claim["signoff"]["handler_id"] == "HND-01"
     assert claim["signoff"]["handler_name"] == "Dana Whitfield"
     assert claim["signoff"]["signed_off_at"]
-    assert pay(client, 1500).status_code == 409
+
+    paid = pay(client, 1500)
+    assert paid.status_code == 200
+    claim = paid.json()
+    assert claim["status"] == "decided"
+    assert claim["payment"]["amount"] == 1500
+    assert claim["payment"]["handler_id"] == "HND-01"
+    assert claim["payment"]["handler_name"] == "Dana Whitfield"
+    assert claim["payment"]["signed_off_at"] == claim["signoff"]["signed_off_at"]
+    assert pay(client, 1500).status_code == 200
+    assert pay(client, 1501).status_code == 409
+    conn = db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0] == 1
+    conn.close()
 
 
 def test_cannot_sign_off_a_claim_not_awaiting_it(client):

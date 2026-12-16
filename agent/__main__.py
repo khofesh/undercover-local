@@ -10,9 +10,8 @@ from agent.queue import run_queue
 
 def work_one(claim_id: str) -> None:
     """Work one claim with the claim agent."""
-    thread_id = f"{claim_id}-{uuid.uuid4().hex[:8]}"
     try:
-        print(f"{claim_id}: {claim.run(claim_id, thread_id)}")
+        print(f"{claim_id}: {claim.run(claim_id)}")
     except Exception as error:
         claim.fail(claim_id, error)
         print(f"{claim_id}: failed: {error}")
@@ -51,4 +50,7 @@ def work(argv: list[str] | None) -> None:
 
 
 if __name__ == "__main__":
+    from dotenv import load_dotenv
+
+    load_dotenv(override=True)
     main()

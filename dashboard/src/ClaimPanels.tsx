@@ -112,11 +112,18 @@ export function HistoryPanel({ customerId }: Readonly<{ customerId: string }>) {
 
 function PaymentStatus({ claim }: Readonly<{ claim: Claim }>) {
   if (claim.payment) {
+    const signer = claim.signoff ?? claim.payment;
+    const signedOff = Boolean(signer.handler_name && signer.signed_off_at);
     return (
       <p>
         Paid <span className="money">{money(claim.payment.amount)}</span> on{" "}
         <span className="mono">{claim.payment.paid_at}</span>
-        {claim.signoff && `, signed off by ${claim.signoff.handler_name}`}
+        {signedOff && (
+          <>
+            , signed off by {signer.handler_name} on{" "}
+            <span className="mono">{signer.signed_off_at}</span>
+          </>
+        )}
       </p>
     );
   }
@@ -125,6 +132,15 @@ function PaymentStatus({ claim }: Readonly<{ claim: Claim }>) {
       <p className="notice">
         The payout is over $1,000, so the payment is held until a handler signs
         off.
+      </p>
+    );
+  }
+  if (claim.signoff) {
+    return (
+      <p>
+        Signed off by {claim.signoff.handler_name} on{" "}
+        <span className="mono">{claim.signoff.signed_off_at}</span>. The agent
+        is paying the claim.
       </p>
     );
   }
@@ -168,7 +184,7 @@ function SignOffForm({
         ))}
       </select>
       <button type="button" disabled={!handlerId} onClick={signOff}>
-        Sign off and pay
+        Sign off
       </button>
       {error && <p className="alert">{error}</p>}
     </div>

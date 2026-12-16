@@ -8,6 +8,50 @@ Status = Literal["waiting", "in_progress", "awaiting_signoff", "decided"]
 DecisionKind = Literal["approve", "decline", "refer"]
 StepKind = Literal["tool_call", "tool_result", "message", "reading", "error"]
 TodoStatus = Literal["pending", "in_progress", "done", "handler"]
+Benefit = Literal[
+    "trip_cancellation",
+    "trip_interruption",
+    "trip_delay",
+    "baggage_delay",
+    "baggage",
+    "passport",
+    "emergency_medical",
+]
+LineKind = Literal[
+    "item",
+    "electronics",
+    "cash",
+    "expense",
+    "hotel",
+    "meals_without_receipts",
+]
+
+
+class PayoutLine(BaseModel):
+    description: str
+    amount: float
+    quantity: int = Field(ge=1)
+    kind: LineKind
+    nights: int
+    hours: float
+
+
+class PayoutIn(BaseModel):
+    policy_id: str
+    benefit: Benefit
+    lines: list[PayoutLine]
+    paid_by_others: float
+
+
+class CalculationStep(BaseModel):
+    step: str
+    amount: float
+
+
+class PayoutResult(BaseModel):
+    calculation: list[CalculationStep]
+    payout: float
+    needs_sign_off: bool
 
 
 class Item(BaseModel):
@@ -39,6 +83,9 @@ class Decision(BaseModel):
 class Payment(BaseModel):
     amount: float
     paid_at: str
+    handler_id: str | None = None
+    handler_name: str | None = None
+    signed_off_at: str | None = None
 
 
 class SignOff(BaseModel):
@@ -74,6 +121,7 @@ class Claim(BaseModel):
     documents: list[Document]
     status: Status
     attempts: int
+    thread_id: str | None
     decision: Decision | None
     steps: list[Step]
     payment: Payment | None

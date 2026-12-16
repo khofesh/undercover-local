@@ -1,12 +1,14 @@
 """The UnderCover backend."""
 
 import json
+import os
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Any
 
+import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 
 from agent import claim
@@ -18,6 +20,8 @@ from backend.models import (
     Handler,
     Instructions,
     PaymentIn,
+    PayoutIn,
+    PayoutResult,
     Policy,
     PreviousClaim,
     ReleaseIn,
@@ -31,6 +35,7 @@ from backend.models import (
     Todo,
     TodosIn,
 )
+from backend.payout import work_out_payout
 
 
 @asynccontextmanager
@@ -83,6 +88,7 @@ def claim_record(conn: sqlite3.Connection, claim_id: str) -> Claim:
         | {
             "status": row["status"],
             "attempts": row["attempts"],
+            "thread_id": row["thread_id"],
             "decision": dict(decision) if decision else None,
             "steps": [dict(s) for s in steps],
             "payment": dict(payment) if payment else None,
@@ -182,6 +188,13 @@ def read_section(document: str, section: str) -> Text:
         raise HTTPException(404, f"No section {error.args[0]} in {document}") from None
 
 
+@app.post("/api/payout", operation_id="calculate_payout")
+def calculate_payout(payout: PayoutIn, conn: Conn) -> PayoutResult:
+    """Work out the payout on an approved claim with UnderCover's payout rules."""
+    policy = json.loads(find(conn, "policies", "policy_id", payout.policy_id)["data"])
+    return work_out_payout(policy, payout.benefit, payout.lines, payout.paid_by_others)
+
+
 @app.get("/api/instructions", operation_id="get_instructions")
 def get_instructions() -> Instructions:
     """Get the agent's instructions for running the queue and for a claim."""
@@ -234,16 +247,17 @@ def get_current_run(conn: Conn) -> Run:
 @app.put("/api/runs/{run_id}/todos", operation_id="update_todos")
 def update_todos(run_id: str, todos: TodosIn, conn: Conn) -> Run:
     """Replace the run's to-do list, in order."""
-    find(conn, "runs", "run_id", run_id)
-    conn.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
-    conn.executemany(
-        "INSERT INTO todos (run_id, position, task, status) VALUES (?, ?, ?, ?)",
-        [
-            (run_id, position, todo.task, todo.status)
-            for position, todo in enumerate(todos.todos)
-        ],
-    )
-    return run_record(conn, run_id)
+    with db.immediate(conn):
+        find(conn, "runs", "run_id", run_id)
+        conn.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
+        conn.executemany(
+            "INSERT INTO todos (run_id, position, task, status) VALUES (?, ?, ?, ?)",
+            [
+                (run_id, position, todo.task, todo.status)
+                for position, todo in enumerate(todos.todos)
+            ],
+        )
+        return run_record(conn, run_id)
 
 
 @app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
@@ -269,56 +283,50 @@ def set_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
     conn.execute("UPDATE claims SET status = ? WHERE claim_id = ?", (status, claim_id))
 
 
-def record_payment(conn: sqlite3.Connection, claim_id: str, amount: float) -> None:
-    """Record a payment once."""
-    if conn.execute(
-        "SELECT 1 FROM payments WHERE claim_id = ?", (claim_id,)
-    ).fetchone():
-        raise HTTPException(409, f"Claim {claim_id} has already been paid")
-    conn.execute(
-        "INSERT INTO payments (claim_id, amount) VALUES (?, ?)", (claim_id, amount)
-    )
-
-
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, conn: Conn) -> Claim:
-    """Mark a waiting claim as in progress."""
-    started = conn.execute(
-        "UPDATE claims SET status = 'in_progress'"
-        " WHERE claim_id = ? AND status = 'waiting'",
-        (claim_id,),
-    ).rowcount
-    if not started:
-        current = find(conn, "claims", "claim_id", claim_id)["status"]
-        raise HTTPException(409, f"Claim {claim_id} is {current}, not waiting")
-    return claim_record(conn, claim_id)
+    """Mark a waiting claim as in progress on a fresh thread."""
+    thread_id = f"{claim_id}-{uuid.uuid4().hex[:8]}"
+    with db.immediate(conn):
+        started = conn.execute(
+            "UPDATE claims SET status = 'in_progress', thread_id = ?"
+            " WHERE claim_id = ? AND status = 'waiting'",
+            (thread_id, claim_id),
+        ).rowcount
+        if not started:
+            current = find(conn, "claims", "claim_id", claim_id)["status"]
+            raise HTTPException(409, f"Claim {claim_id} is {current}, not waiting")
+        return claim_record(conn, claim_id)
 
 
 @app.post("/api/claims/{claim_id}/release", operation_id="release_claim")
 def release_claim(claim_id: str, release: ReleaseIn, conn: Conn) -> Claim:
     """Return a claim to the queue after a failed run, and refer a second failure."""
-    require_status(conn, claim_id, "in_progress")
-    attempts = find(conn, "claims", "claim_id", claim_id)["attempts"] + 1
-    conn.execute(
-        "INSERT INTO steps (claim_id, kind, text) VALUES (?, 'error', ?)",
-        (claim_id, release.reason),
-    )
-    conn.execute(
-        "UPDATE claims SET attempts = ? WHERE claim_id = ?", (attempts, claim_id)
-    )
-    if attempts >= ATTEMPTS_BEFORE_REFERRAL:
-        reason = (
-            f"The agent failed twice and left the claim for a handler. {release.reason}"
+    with db.immediate(conn):
+        require_status(conn, claim_id, "in_progress")
+        attempts = find(conn, "claims", "claim_id", claim_id)["attempts"] + 1
+        conn.execute(
+            "INSERT INTO steps (claim_id, kind, text) VALUES (?, 'error', ?)",
+            (claim_id, release.reason),
         )
         conn.execute(
-            "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section)"
-            " VALUES (?, 'refer', 0, ?, 'Left for a handler')",
-            (claim_id, reason),
+            "UPDATE claims SET attempts = ? WHERE claim_id = ?", (attempts, claim_id)
         )
-        set_status(conn, claim_id, "decided")
-    else:
-        set_status(conn, claim_id, "waiting")
-    return claim_record(conn, claim_id)
+        if attempts >= ATTEMPTS_BEFORE_REFERRAL:
+            reason = (
+                f"The agent failed twice and left the claim for a handler. "
+                f"{release.reason}"
+            )
+            conn.execute(
+                "INSERT INTO decisions"
+                " (claim_id, decision, payout, reason, policy_section)"
+                " VALUES (?, 'refer', 0, ?, 'Left for a handler')",
+                (claim_id, reason),
+            )
+            set_status(conn, claim_id, "decided")
+        else:
+            set_status(conn, claim_id, "waiting")
+        return claim_record(conn, claim_id)
 
 
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
@@ -335,67 +343,124 @@ def record_step(claim_id: str, step: StepIn, conn: Conn) -> Claim:
 @app.post("/api/claims/{claim_id}/decision", operation_id="record_decision")
 def record_decision(claim_id: str, decision: DecisionIn, conn: Conn) -> Claim:
     """Record the decision on a claim in progress: approve, decline or refer."""
-    require_status(conn, claim_id, "in_progress")
     payout = round(decision.payout, 2) if decision.decision == "approve" else 0.0
-    conn.execute(
-        "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (claim_id, decision.decision, payout, decision.reason, decision.policy_section),
-    )
-    over_limit = payout > db.company()["payout_approval_limit"]
-    set_status(conn, claim_id, "awaiting_signoff" if over_limit else "decided")
-    return claim_record(conn, claim_id)
+    with db.immediate(conn):
+        find(conn, "claims", "claim_id", claim_id)
+        existing = conn.execute(
+            "SELECT * FROM decisions WHERE claim_id = ?", (claim_id,)
+        ).fetchone()
+        if existing is not None:
+            same = (
+                existing["decision"] == decision.decision
+                and existing["payout"] == payout
+                and existing["reason"] == decision.reason
+                and existing["policy_section"] == decision.policy_section
+            )
+            if same:
+                return claim_record(conn, claim_id)
+            raise HTTPException(409, f"Claim {claim_id} already has a decision")
+        require_status(conn, claim_id, "in_progress")
+        conn.execute(
+            "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                claim_id,
+                decision.decision,
+                payout,
+                decision.reason,
+                decision.policy_section,
+            ),
+        )
+        over_limit = payout > db.company()["payout_approval_limit"]
+        set_status(conn, claim_id, "awaiting_signoff" if over_limit else "decided")
+        return claim_record(conn, claim_id)
 
 
 @app.post("/api/claims/{claim_id}/payment", operation_id="pay_claim")
 def pay_claim(claim_id: str, payment: PaymentIn, conn: Conn) -> Claim:
     """Pay the approved payout on a claim. Over $1,000 needs a sign-off first."""
-    find(conn, "claims", "claim_id", claim_id)
-    decision = conn.execute(
-        "SELECT decision, payout FROM decisions WHERE claim_id = ?", (claim_id,)
-    ).fetchone()
-    if decision is None or decision["decision"] != "approve":
-        raise HTTPException(409, f"Claim {claim_id} has not been approved")
-    if round(payment.amount, 2) != decision["payout"]:
-        raise HTTPException(
-            409, f"The amount must be the approved payout of {decision['payout']:.2f}"
+    amount = round(payment.amount, 2)
+    with db.immediate(conn):
+        find(conn, "claims", "claim_id", claim_id)
+        decision = conn.execute(
+            "SELECT decision, payout FROM decisions WHERE claim_id = ?", (claim_id,)
+        ).fetchone()
+        if decision is None or decision["decision"] != "approve":
+            raise HTTPException(409, f"Claim {claim_id} has not been approved")
+        if amount != decision["payout"]:
+            raise HTTPException(
+                409,
+                f"The amount must be the approved payout of {decision['payout']:.2f}",
+            )
+        existing = conn.execute(
+            "SELECT * FROM payments WHERE claim_id = ?", (claim_id,)
+        ).fetchone()
+        if existing is not None:
+            if existing["amount"] == amount:
+                return claim_record(conn, claim_id)
+            raise HTTPException(409, f"Claim {claim_id} has already been paid")
+        signoff = conn.execute(
+            "SELECT * FROM signoffs WHERE claim_id = ?", (claim_id,)
+        ).fetchone()
+        limit = db.company()["payout_approval_limit"]
+        if decision["payout"] > limit and signoff is None:
+            raise HTTPException(
+                409,
+                f"A payout over ${limit:,.2f} needs a handler's sign-off. "
+                "The payment is held until a handler signs off.",
+            )
+        handler_name = handler(signoff["handler_id"])["name"] if signoff else None
+        conn.execute(
+            "INSERT INTO payments"
+            " (claim_id, amount, handler_id, handler_name, signed_off_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                claim_id,
+                decision["payout"],
+                signoff["handler_id"] if signoff else None,
+                handler_name,
+                signoff["signed_off_at"] if signoff else None,
+            ),
         )
-    signed_off = conn.execute(
-        "SELECT 1 FROM signoffs WHERE claim_id = ?", (claim_id,)
-    ).fetchone()
-    limit = db.company()["payout_approval_limit"]
-    if decision["payout"] > limit and not signed_off:
-        raise HTTPException(
-            409,
-            f"A payout over ${limit:,.2f} needs a handler's sign-off. "
-            "The payment is held until a handler signs off.",
-        )
-    record_payment(conn, claim_id, decision["payout"])
-    return claim_record(conn, claim_id)
+        set_status(conn, claim_id, "decided")
+        return claim_record(conn, claim_id)
+
+
+def notify_agent(claim_id: str) -> None:
+    """Tell the agent service to pick up a signed-off claim."""
+    url = os.getenv("UNDERCOVER_AGENT", "http://127.0.0.1:8002")
+    with suppress(httpx.HTTPError):
+        httpx.post(f"{url}/claims/{claim_id}/resume", timeout=2.0)
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
-def sign_off_claim(claim_id: str, signoff: SignOffIn, conn: Conn) -> Claim:
-    """Sign off a payout over $1,000 as a handler, which releases the payment."""
-    require_status(conn, claim_id, "awaiting_signoff")
-    if not handler(signoff.handler_id)["can_approve_over_limit"]:
-        raise HTTPException(403, f"Handler {signoff.handler_id} cannot sign off")
-    conn.execute(
-        "INSERT INTO signoffs (claim_id, handler_id) VALUES (?, ?)",
-        (claim_id, signoff.handler_id),
-    )
-    payout = conn.execute(
-        "SELECT payout FROM decisions WHERE claim_id = ?", (claim_id,)
-    ).fetchone()["payout"]
-    record_payment(conn, claim_id, payout)
-    set_status(conn, claim_id, "decided")
-    return claim_record(conn, claim_id)
+def sign_off_claim(
+    claim_id: str,
+    signoff: SignOffIn,
+    tasks: BackgroundTasks,
+    conn: Conn,
+) -> Claim:
+    """Sign off a payout over $1,000 as a handler, and send the claim to the agent."""
+    with db.immediate(conn):
+        require_status(conn, claim_id, "awaiting_signoff")
+        if not handler(signoff.handler_id)["can_approve_over_limit"]:
+            raise HTTPException(403, f"Handler {signoff.handler_id} cannot sign off")
+        conn.execute(
+            "INSERT INTO signoffs (claim_id, handler_id) VALUES (?, ?)",
+            (claim_id, signoff.handler_id),
+        )
+        set_status(conn, claim_id, "in_progress")
+        signed = claim_record(conn, claim_id)
+    tasks.add_task(notify_agent, claim_id)
+    return signed
 
 
 @app.post("/api/claims/{claim_id}/run", operation_id="run_agent", status_code=202)
 def run_agent(claim_id: str, tasks: BackgroundTasks, conn: Conn) -> dict[str, str]:
     """Start the UnderCover Agent on a waiting claim."""
-    require_status(conn, claim_id, "waiting")
-    thread_id = f"{claim_id}-{uuid.uuid4().hex[:8]}"
-    tasks.add_task(claim.run_and_release, claim_id, thread_id)
+    started = start_claim(claim_id, conn)
+    thread_id = started.thread_id
+    if thread_id is None:
+        raise HTTPException(409, f"Claim {claim_id} could not be started")
+    tasks.add_task(claim.run_started_and_release, claim_id, thread_id)
     return {"thread_id": thread_id}

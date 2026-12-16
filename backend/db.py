@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS claims (
     customer_id TEXT NOT NULL,
     status TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
+    thread_id TEXT,
     data TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -46,7 +48,10 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE TABLE IF NOT EXISTS payments (
     claim_id TEXT PRIMARY KEY REFERENCES claims,
     amount REAL NOT NULL,
-    paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    handler_id TEXT,
+    handler_name TEXT,
+    signed_off_at TEXT
 );
 CREATE TABLE IF NOT EXISTS signoffs (
     claim_id TEXT PRIMARY KEY REFERENCES claims,
@@ -136,11 +141,26 @@ def path() -> str:
 
 
 def connect() -> sqlite3.Connection:
-    """Open a connection to the database."""
-    conn = sqlite3.connect(path(), check_same_thread=False)
+    """Open a connection to the database with WAL and a 30-second lock wait."""
+    conn = sqlite3.connect(path(), check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
     return conn
+
+
+@contextmanager
+def immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Run one short write transaction, taking the write lock up front."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
 
 
 def connection() -> Iterator[sqlite3.Connection]:
@@ -153,11 +173,27 @@ def connection() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def migrate(conn: sqlite3.Connection) -> None:
+    """Add the columns newer builds need to an existing database."""
+    claim_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(claims)").fetchall()
+    }
+    if "thread_id" not in claim_columns:
+        conn.execute("ALTER TABLE claims ADD COLUMN thread_id TEXT")
+    payment_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(payments)").fetchall()
+    }
+    for column in ("handler_id", "handler_name", "signed_off_at"):
+        if column not in payment_columns:
+            conn.execute(f"ALTER TABLE payments ADD COLUMN {column} TEXT")
+
+
 def init() -> None:
     """Create the tables and seed them from data/ if they are empty."""
     conn = connect()
     with conn:
         conn.executescript(SCHEMA)
+        migrate(conn)
         if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
             seed(conn)
     conn.close()

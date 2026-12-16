@@ -161,14 +161,23 @@ it("shows the sections read and the number of attempts", async () => {
   expect(screen.getByLabelText("Attempts").textContent).toBe("2");
 });
 
-it("signs off a payout over the limit", async () => {
+it("signs off a payout over the limit and keeps polling while the agent pays", async () => {
   const table = routes(
     claim({ status: "awaiting_signoff", decision: APPROVED }),
   );
   const signedOff = claim({
+    status: "in_progress",
+    decision: APPROVED,
+    signoff: {
+      handler_id: "HND-01",
+      handler_name: "Dana Whitfield",
+      signed_off_at: "2026-11-01 10:05:00",
+    },
+  });
+  const paid = claim({
     status: "decided",
     decision: APPROVED,
-    payment: { amount: 1500, paid_at: "2026-11-01 10:05:00" },
+    payment: { amount: 1500, paid_at: "2026-11-01 10:05:02" },
     signoff: {
       handler_id: "HND-01",
       handler_name: "Dana Whitfield",
@@ -179,7 +188,7 @@ it("signs off a payout over the limit", async () => {
   const fetch = stubFetch(table);
   render(<ClaimView claimId="CLM-1001" />);
   expect(await screen.findByText(/payment is held/)).toBeDefined();
-  const button = screen.getByRole("button", { name: "Sign off and pay" });
+  const button = screen.getByRole("button", { name: "Sign off" });
   expect(button).toHaveProperty("disabled", true);
 
   await screen.findByRole("option", { name: "Dana Whitfield" });
@@ -188,10 +197,52 @@ it("signs off a payout over the limit", async () => {
   });
   table["GET /api/claims/CLM-1001"] = signedOff;
   fireEvent.click(button);
-  expect(await screen.findByText(/signed off by Dana Whitfield/)).toBeDefined();
+  expect(
+    await screen.findByText(/Signed off by Dana Whitfield on/),
+  ).toBeDefined();
+  expect(screen.getByText("In progress")).toBeDefined();
+  expect(screen.getByText(/The agent is paying the claim/)).toBeDefined();
   expect(fetch).toHaveBeenCalledWith(
     "/api/claims/CLM-1001/sign-off",
     expect.objectContaining({ body: JSON.stringify({ handler_id: "HND-01" }) }),
+  );
+
+  table["GET /api/claims/CLM-1001"] = paid;
+  const paymentLine = await screen.findByText(
+    /signed off by Dana Whitfield on/,
+    undefined,
+    { timeout: 2500 },
+  );
+  expect(paymentLine.textContent).toContain(
+    "Paid $1,500.00 on 2026-11-01 10:05:02, signed off by Dana Whitfield on 2026-11-01 10:05:00",
+  );
+});
+
+it("shows a paid claim with the signer and sign-off time", async () => {
+  stubFetch(
+    routes(
+      claim({
+        status: "decided",
+        decision: APPROVED,
+        payment: {
+          amount: 1500,
+          paid_at: "2026-11-01 10:05:02",
+          handler_id: "HND-01",
+          handler_name: "Dana Whitfield",
+          signed_off_at: "2026-11-01 10:05:00",
+        },
+        signoff: {
+          handler_id: "HND-01",
+          handler_name: "Dana Whitfield",
+          signed_off_at: "2026-11-01 10:05:00",
+        },
+      }),
+    ),
+  );
+  render(<ClaimView claimId="CLM-1001" />);
+  const paymentLine = await screen.findByText(/signed off by Dana Whitfield/);
+  expect(paymentLine.textContent).toBe(
+    "Paid $1,500.00 on 2026-11-01 10:05:02, signed off by Dana Whitfield on 2026-11-01 10:05:00",
   );
 });
 
@@ -202,7 +253,7 @@ it("shows a sign-off that fails", async () => {
   fireEvent.change(screen.getByLabelText("Handler"), {
     target: { value: "HND-01" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Sign off and pay" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign off" }));
   expect(await screen.findByText(/No route POST/)).toBeDefined();
 });
 

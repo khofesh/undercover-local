@@ -82,9 +82,17 @@ test("a payout over the limit waits for a handler's sign-off", async ({
   await expect(page.getByText("Waiting for sign-off").first()).toBeVisible();
   await expect(page.getByText(/payment is held/)).toBeVisible();
   await page.getByLabel("Handler").selectOption({ label: "Marcus Oyelaran" });
-  await page.getByRole("button", { name: "Sign off and pay" }).click();
-  await expect(page.getByText(/signed off by Marcus Oyelaran/)).toBeVisible();
-  await expect(page.getByText(/^Paid \$2,000\.00/)).toBeVisible();
+  await page.getByRole("button", { name: "Sign off" }).click();
+  await expect(page.getByText("In progress")).toBeVisible();
+  await expect(
+    page.getByText(/Signed off by Marcus Oyelaran on/),
+  ).toBeVisible();
+  await expect(page.getByText(/The agent is paying the claim/)).toBeVisible();
+
+  const received = await request.get("http://127.0.0.1:8003/calls");
+  expect(received.ok()).toBe(true);
+  const calls = (await received.json()) as string[];
+  expect(calls).toContain("CLM-1008");
 });
 
 test("a run and its to-dos show on the queue", async ({ page, request }) => {
