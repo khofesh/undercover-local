@@ -91,14 +91,14 @@ The agent service has its own small API: `POST /claims/{claim_id}/resume` (opera
 
 Add `backend/payout.py` with the rules and validation from `labs/week2day1_payout.py`, reading plans and the approval limit from the backend's data loaders. Add the `calculate_payout` API operation and models. Add the `calculate_payout` tool to the claim agent and update `backend/instructions/claim.md` to tell the agent to use the tool on an approved claim and record the payout it returns.
 
-- [ ] `uv run pytest -q backend agent` passes with tests for the payout rules: item and quantity limits, electronics add-on limit, hotel nights and rooms, meals without receipts, cash cap, amount paid by others, deductible, benefit maximum including the trip-cost cap, floor at zero, and rounding to cents.
-- [ ] A test changes the approval limit returned by `db.company()` and sees `needs_sign_off` change with it.
-- [ ] `curl -s -X POST localhost:8000/api/payout -H 'Content-Type: application/json' -d '{"policy_id":"POL-2001","benefit":"trip_delay","lines":[{"description":"Hotel","amount":245,"quantity":1,"kind":"expense","nights":0,"hours":0},{"description":"Meals","amount":95,"quantity":1,"kind":"expense","nights":0,"hours":0},{"description":"Taxi","amount":80,"quantity":1,"kind":"expense","nights":0,"hours":0}],"paid_by_others":0}'` returns a payout of 420.0 with `needs_sign_off` false.
-- [ ] An unknown policy id returns 404, and invalid benefit or line kinds return 422.
-- [ ] The OpenAPI test passes: every operation has an `operationId`, a description, and no optional request fields.
-- [ ] A stub-model test calls the claim agent's `calculate_payout` tool and records its calculation in the claim's steps; a test asserts the tool is in `TOOLS`.
-- [ ] Claim instructions mention using `calculate_payout` for an approval, and tests still pass with instructions served from the backend.
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q backend agent` passes with tests for the payout rules: item and quantity limits, electronics add-on limit, hotel nights and rooms, meals without receipts, cash cap, amount paid by others, deductible, benefit maximum including the trip-cost cap, floor at zero, and rounding to cents.
+- [x] A test changes the approval limit returned by `db.company()` and sees `needs_sign_off` change with it.
+- [x] `curl -s -X POST localhost:8000/api/payout -H 'Content-Type: application/json' -d '{"policy_id":"POL-2001","benefit":"trip_delay","lines":[{"description":"Hotel","amount":245,"quantity":1,"kind":"expense","nights":0,"hours":0},{"description":"Meals","amount":95,"quantity":1,"kind":"expense","nights":0,"hours":0},{"description":"Taxi","amount":80,"quantity":1,"kind":"expense","nights":0,"hours":0}],"paid_by_others":0}'` returns a payout of 420.0 with `needs_sign_off` false.
+- [x] An unknown policy id returns 404, and invalid benefit or line kinds return 422.
+- [x] The OpenAPI test passes: every operation has an `operationId`, a description, and no optional request fields.
+- [x] A stub-model test calls the claim agent's `calculate_payout` tool and records its calculation in the claim's steps; a test asserts the tool is in `TOOLS`.
+- [x] Claim instructions mention using `calculate_payout` for an approval, and tests still pass with instructions served from the backend.
+- [x] `npm run check:python` passes.
 
 ## Phase 2: Langfuse sessions for each claim
 

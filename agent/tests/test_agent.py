@@ -198,6 +198,67 @@ def test_instructions_come_from_the_backend(monkeypatch):
     assert seen == ["Served instructions."]
 
 
+def test_the_claim_agent_has_the_payout_tool():
+    assert "calculate_payout" in {tool.name for tool in claim.TOOLS}
+
+
+def test_calculate_payout_records_its_calculation_in_the_steps():
+    lines = [
+        {
+            "description": "Hotel",
+            "amount": 245,
+            "quantity": 1,
+            "kind": "expense",
+            "nights": 0,
+            "hours": 0,
+        },
+        {
+            "description": "Meals",
+            "amount": 95,
+            "quantity": 1,
+            "kind": "expense",
+            "nights": 0,
+            "hours": 0,
+        },
+        {
+            "description": "Taxi",
+            "amount": 80,
+            "quantity": 1,
+            "kind": "expense",
+            "nights": 0,
+            "hours": 0,
+        },
+    ]
+    model = stub(
+        tool_call(
+            "calculate_payout",
+            policy_id="POL-2001",
+            benefit="trip_delay",
+            lines=lines,
+            paid_by_others=0,
+        ),
+        tool_call(
+            "record_decision",
+            claim_id="CLM-1001",
+            decision="decline",
+            payout=0,
+            reason="The delay is not covered.",
+            policy_section="Section 3, Trip Delay",
+        ),
+        AIMessage(content="Decided: decline."),
+    )
+    claim.run("CLM-1001", "t1", model)
+    steps = claim_record()["steps"]
+    calls = [s for s in steps if s["kind"] == "tool_call"]
+    results = [s for s in steps if s["kind"] == "tool_result"]
+    assert any("calculate_payout" in c["text"] for c in calls)
+    result = next(
+        r["text"] for r in results if r["text"].startswith("calculate_payout:")
+    )
+    assert '"payout":420.0' in result
+    assert '"step":"Hotel"' in result
+
+
 def test_tool_errors_go_back_to_the_model():
     assert claim.get_claim.invoke({"claim_id": "CLM-0000"}).startswith("Error 404")
 

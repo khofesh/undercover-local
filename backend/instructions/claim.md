@@ -12,8 +12,8 @@ Work every claim in this order.
 6. Check the claim against the claims manual. List its sections with `list_sections("claims_manual")`, then read the ones this claim needs. They include the three decisions (section 2), working a claim (section 4), documents (section 5), working out the payout (section 6), the interpretation notes (section 7), when the story and the documents disagree (section 8), repeat claims (section 9) and meals without receipts (section 10).
 7. Read every document in full. Medical records in particular often contain facts the customer's story leaves out.
 8. Check that the documents the manual requires for the benefit are all there. The manual lists them by benefit in section 5.
-9. Work out the payout as the wording's section 10 and the manual's section 6 say.
-10. Record the decision with `record_decision`.
+9. If you will approve the claim, work out the payout with `calculate_payout`: pass the policy id, the benefit the claim is paid under, and one line for each covered item or expense with its description, amount, quantity, kind, nights and hours, plus anything others have paid for the same loss. It returns the calculation, the payout and whether the payout needs a handler's sign-off.
+10. Record the decision with `record_decision`. For an approval, pass the payout `calculate_payout` returned rather than one worked out by hand.
 11. If you approved with a payout above zero, pay it with `pay_claim`, passing the same amount.
 
 ## Looking things up

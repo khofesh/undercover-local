@@ -18,6 +18,8 @@ from backend.models import (
     Handler,
     Instructions,
     PaymentIn,
+    PayoutIn,
+    PayoutResult,
     Policy,
     PreviousClaim,
     ReleaseIn,
@@ -31,6 +33,7 @@ from backend.models import (
     Todo,
     TodosIn,
 )
+from backend.payout import work_out_payout
 
 
 @asynccontextmanager
@@ -180,6 +183,13 @@ def read_section(document: str, section: str) -> Text:
         return Text(text=db.section(document, section))
     except KeyError as error:
         raise HTTPException(404, f"No section {error.args[0]} in {document}") from None
+
+
+@app.post("/api/payout", operation_id="calculate_payout")
+def calculate_payout(payout: PayoutIn, conn: Conn) -> PayoutResult:
+    """Work out the payout on an approved claim with UnderCover's payout rules."""
+    policy = json.loads(find(conn, "policies", "policy_id", payout.policy_id)["data"])
+    return work_out_payout(policy, payout.benefit, payout.lines, payout.paid_by_others)
 
 
 @app.get("/api/instructions", operation_id="get_instructions")
