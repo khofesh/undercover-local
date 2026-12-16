@@ -3,6 +3,7 @@ export type DecisionKind = "approve" | "decline" | "refer";
 export type StepKind =
   "tool_call" | "tool_result" | "message" | "reading" | "error";
 export type RunStatus = "running" | "finished" | "stopped";
+export type SetName = "evaluation" | "held_out";
 
 export interface ClaimSummary {
   claim_id: string;
@@ -76,6 +77,8 @@ export interface Claim {
   steps: Step[];
   payment: Payment | null;
   signoff: SignOff | null;
+  original_claim_id: string | null;
+  evaluation_id: string | null;
 }
 
 export interface DispatchClaim {
@@ -115,6 +118,48 @@ export interface Dispatch {
   work_time: number;
   claims: DispatchClaim[];
   summary: DispatchSummary | null;
+}
+
+export interface EvaluationMeasures {
+  decision_accuracy: number;
+  accuracy: number;
+  cost_of_mistakes: number;
+  straight_through: number;
+  model_cost_per_claim: number;
+  time_per_claim: number;
+  run_time: number;
+}
+
+export interface Evaluation {
+  evaluation_id: string;
+  status: RunStatus;
+  set_name: SetName;
+  n: number;
+  tiny: boolean;
+  model: string;
+  reasoning_effort: string;
+  started_at: string;
+  finished_at: string | null;
+  measures: EvaluationMeasures;
+}
+
+export interface EvaluationClaim {
+  claim_id: string;
+  original_claim_id: string;
+  status: Status;
+  handler_decision: DecisionKind;
+  handler_payout: number;
+  agent_decision: DecisionKind | null;
+  agent_payout: number | null;
+  agent_reason: string | null;
+  cost: number;
+  seconds: number;
+  right: boolean;
+  mistake_cost: number;
+}
+
+export interface EvaluationDetail extends Evaluation {
+  claims: EvaluationClaim[];
 }
 
 export interface Instructions {
@@ -199,6 +244,15 @@ export const api = {
   getCurrentDispatch: () => requestIfFound<Dispatch>("/api/dispatches/current"),
   startDispatch: (n: number) =>
     post<{ run_id: string }>("/api/dispatches", { n }),
+  listEvaluations: () => request<Evaluation[]>("/api/evaluations"),
+  getEvaluation: (id: string) =>
+    request<EvaluationDetail>(`/api/evaluations/${id}`),
+  startEvaluation: (n: number, setName: SetName, tiny: boolean) =>
+    post<{ run_id: string }>("/api/evaluations", {
+      n,
+      set_name: setName,
+      tiny,
+    }),
   getInstructions: () => request<Instructions>("/api/instructions"),
   listHandlers: () => request<Handler[]>("/api/handlers"),
   runAgent: (id: string) =>

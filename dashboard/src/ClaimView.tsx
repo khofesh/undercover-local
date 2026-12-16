@@ -49,13 +49,20 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
         <StatusChip status={claim.status} />
         <span>{claim.summary}</span>
         <div className="actions">
-          {claim.status === "waiting" && (
+          {claim.status === "waiting" && !claim.evaluation_id && (
             <button type="button" onClick={runAgent}>
               Run the agent
             </button>
           )}
         </div>
       </div>
+      {claim.evaluation_id && (
+        <p className="notice evaluation-link">
+          Evaluation copy of{" "}
+          <span className="mono">{claim.original_claim_id}</span>.{" "}
+          <a href={`#/scoreboard/${claim.evaluation_id}`}>View evaluation</a>
+        </p>
+      )}
       {runError && <p className="alert">{runError}</p>}
       <div className="columns">
         <div>

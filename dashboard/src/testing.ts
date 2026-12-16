@@ -1,5 +1,13 @@
 import { vi } from "vitest";
-import type { Claim, ClaimSummary, Dispatch, DispatchClaim } from "./api";
+import type {
+  Claim,
+  ClaimSummary,
+  Dispatch,
+  DispatchClaim,
+  Evaluation,
+  EvaluationClaim,
+  EvaluationDetail,
+} from "./api";
 
 export type Routes = Record<string, unknown>;
 
@@ -97,6 +105,62 @@ export function claim(overrides: Partial<Claim> = {}): Claim {
     steps: [],
     payment: null,
     signoff: null,
+    original_claim_id: null,
+    evaluation_id: null,
+    ...overrides,
+  };
+}
+
+export function evaluation(overrides: Partial<Evaluation> = {}): Evaluation {
+  return {
+    evaluation_id: "RUN-1",
+    status: "finished",
+    set_name: "evaluation",
+    n: 3,
+    tiny: false,
+    model: "openai/gpt-6-luna",
+    reasoning_effort: "low",
+    started_at: "2026-11-27 10:00:00",
+    finished_at: "2026-11-27 10:02:05",
+    measures: {
+      decision_accuracy: 0.8,
+      accuracy: 0.75,
+      cost_of_mistakes: 1652,
+      straight_through: 1,
+      model_cost_per_claim: 0.03,
+      time_per_claim: 7,
+      run_time: 125,
+    },
+    ...overrides,
+  };
+}
+
+export function evaluationClaim(
+  overrides: Partial<EvaluationClaim> = {},
+): EvaluationClaim {
+  return {
+    claim_id: "EVAL-abc-CLM-1007",
+    original_claim_id: "CLM-1007",
+    status: "decided",
+    handler_decision: "approve",
+    handler_payout: 50,
+    agent_decision: "approve",
+    agent_payout: 50,
+    agent_reason: "Covered by the wording.",
+    cost: 0.01,
+    seconds: 1.5,
+    right: true,
+    mistake_cost: 0,
+    ...overrides,
+  };
+}
+
+export function evaluationDetail(
+  overrides: Partial<EvaluationDetail> = {},
+): EvaluationDetail {
+  return {
+    ...evaluation(),
+    claims: [evaluationClaim()],
     ...overrides,
   };
 }

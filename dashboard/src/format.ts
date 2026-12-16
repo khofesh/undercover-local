@@ -1,4 +1,4 @@
-import type { DecisionKind, RunStatus, Status } from "./api";
+import type { DecisionKind, RunStatus, SetName, Status } from "./api";
 
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -51,4 +51,13 @@ export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   running: "Running",
   finished: "Finished",
   stopped: "Stopped",
+};
+
+export function percent(value: number): string {
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+export const SET_LABELS: Record<SetName, string> = {
+  evaluation: "Evaluation",
+  held_out: "Held-out",
 };

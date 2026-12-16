@@ -296,3 +296,46 @@ it("shows an error for an unknown claim", async () => {
   render(<ClaimView claimId="CLM-1001" />);
   expect(await screen.findByText(/No route GET/)).toBeDefined();
 });
+
+it("shows a held evaluation copy without sign-off or run controls", async () => {
+  const copy = claim({
+    claim_id: "EVAL-abc-CLM-1001",
+    status: "awaiting_signoff",
+    decision: APPROVED,
+    original_claim_id: "CLM-1001",
+    evaluation_id: "RUN-2",
+  });
+  stubFetch({
+    "GET /api/claims/EVAL-abc-CLM-1001": copy,
+    "GET /api/policies/POL-2001": POLICY,
+    "GET /api/customers/CUS-3001/claims": HISTORY,
+    "GET /api/handlers": HANDLERS,
+  });
+  render(<ClaimView claimId="EVAL-abc-CLM-1001" />);
+  expect(await screen.findByText(/Evaluation copy of/)).toBeDefined();
+  expect(screen.getByText("CLM-1001")).toBeDefined();
+  const link = screen.getByRole("link", { name: "View evaluation" });
+  expect(link.getAttribute("href")).toBe("#/scoreboard/RUN-2");
+  expect(screen.queryByRole("button", { name: "Sign off" })).toBeNull();
+  expect(screen.queryByLabelText("Handler")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Run the agent" })).toBeNull();
+  expect(
+    screen.getByText(/counts as finished for the evaluation/),
+  ).toBeDefined();
+});
+
+it("shows no run control for a waiting evaluation copy", async () => {
+  const copy = claim({
+    claim_id: "EVAL-abc-CLM-1001",
+    original_claim_id: "CLM-1001",
+    evaluation_id: "RUN-2",
+  });
+  stubFetch({
+    "GET /api/claims/EVAL-abc-CLM-1001": copy,
+    "GET /api/policies/POL-2001": POLICY,
+    "GET /api/customers/CUS-3001/claims": HISTORY,
+  });
+  render(<ClaimView claimId="EVAL-abc-CLM-1001" />);
+  expect(await screen.findByText(/Evaluation copy of/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Run the agent" })).toBeNull();
+});

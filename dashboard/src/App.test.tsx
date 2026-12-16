@@ -1,7 +1,13 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { claim, stubFetch, summary } from "./testing";
+import {
+  claim,
+  evaluation,
+  evaluationDetail,
+  stubFetch,
+  summary,
+} from "./testing";
 
 afterEach(() => {
   cleanup();
@@ -61,4 +67,30 @@ it("opens a claim", async () => {
   expect(
     await screen.findByRole("heading", { name: "CLM-1001" }),
   ).toBeDefined();
+});
+
+it("opens the scoreboard and an evaluation", async () => {
+  stubFetch({
+    "GET /api/claims": [],
+    "GET /api/evaluations": [evaluation()],
+    "GET /api/evaluations/RUN-1": evaluationDetail(),
+  });
+  render(<App />);
+  await go("#/scoreboard");
+  const link = await screen.findByRole("link", { name: "RUN-1" });
+  expect(link.getAttribute("href")).toBe("#/scoreboard/RUN-1");
+  expect(
+    screen
+      .getByRole("link", { name: "Scoreboard" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  await go("#/scoreboard/RUN-1");
+  expect(
+    await screen.findByRole("heading", { name: "Evaluation" }),
+  ).toBeDefined();
+  expect(
+    screen
+      .getByRole("link", { name: "EVAL-abc-CLM-1007" })
+      .getAttribute("href"),
+  ).toBe("#/claims/EVAL-abc-CLM-1007");
 });

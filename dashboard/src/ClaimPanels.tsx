@@ -130,8 +130,9 @@ function PaymentStatus({ claim }: Readonly<{ claim: Claim }>) {
   if (claim.status === "awaiting_signoff") {
     return (
       <p className="notice">
-        The payout is over $1,000, so the payment is held until a handler signs
-        off.
+        {claim.evaluation_id
+          ? "This evaluation copy's payout is over $1,000 and is held. It counts as finished for the evaluation."
+          : "The payout is over $1,000, so the payment is held until a handler signs off."}
       </p>
     );
   }
@@ -220,7 +221,7 @@ export function DecisionPanel({
             <dd className="mono">{decision.decided_at}</dd>
           </dl>
           <PaymentStatus claim={claim} />
-          {claim.status === "awaiting_signoff" && (
+          {claim.status === "awaiting_signoff" && !claim.evaluation_id && (
             <SignOffForm claim={claim} onDone={onChange} />
           )}
         </>

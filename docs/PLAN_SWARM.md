@@ -138,12 +138,12 @@ Add the answer-key tables, evaluation copies and scoring, and let the service ru
 
 Build the Scoreboard page, evaluation detail, copy claim page changes and the remaining end-to-end tests.
 
-- [ ] The dashboard has a Scoreboard page at `#/scoreboard` with a start form (N 1 to 25 default 3, set evaluation or held-out, whole or five tiny claims), the service-down and 409 messages, and a list of evaluations newest first with status, set, N, model, reasoning effort and every measure formatted for reading.
-- [ ] Opening an evaluation (`#/scoreboard/<evaluation_id>`) shows its claims with the handler's decision and payout beside the agent's decision, payout and reason, each claim's cost and time, misses easy to spot with a visible marker and brand alert styling, and each claim linked to `#/claims/<copy_id>`.
-- [ ] A copy's claim page shows no sign-off form and no "Run the agent" button, even when its approval is held, and links back to its evaluation.
-- [ ] Vitest tests cover the start form, error messages, evaluation list formatting, evaluation detail with misses marked and links, and a held-approval copy page with no sign-off form.
-- [ ] End-to-end tests check that starting a dispatch and an evaluation on the dashboard reaches the stand-in agent service with N (and the evaluation's set and tiny flag), and that an evaluation played out through the API appears on the Scoreboard with its measures, opens to its claims, and links to a copy's page; the queue counts are the same before and after it. The stand-in service records start requests and still handles sign-off resumes.
-- [ ] `npm run check` and `npm run e2e` pass.
+- [x] The dashboard has a Scoreboard page at `#/scoreboard` with a start form (N 1 to 25 default 3, set evaluation or held-out, whole or five tiny claims), the service-down and 409 messages, and a list of evaluations newest first with status, set, N, model, reasoning effort and every measure formatted for reading.
+- [x] Opening an evaluation (`#/scoreboard/<evaluation_id>`) shows its claims with the handler's decision and payout beside the agent's decision, payout and reason, each claim's cost and time, misses easy to spot with a visible marker and brand alert styling, and each claim linked to `#/claims/<copy_id>`.
+- [x] A copy's claim page shows no sign-off form and no "Run the agent" button, even when its approval is held, and links back to its evaluation.
+- [x] Vitest tests cover the start form, error messages, evaluation list formatting, evaluation detail with misses marked and links, and a held-approval copy page with no sign-off form.
+- [x] End-to-end tests check that starting a dispatch and an evaluation on the dashboard reaches the stand-in agent service with N (and the evaluation's set and tiny flag), and that an evaluation played out through the API appears on the Scoreboard with its measures, opens to its claims, and links to a copy's page; the queue counts are the same before and after it. The stand-in service records start requests and still handles sign-off resumes.
+- [x] `npm run check` and `npm run e2e` pass.
 
 ## Phase 6: Live runs and the documents
 

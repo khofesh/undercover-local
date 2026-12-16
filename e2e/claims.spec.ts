@@ -45,6 +45,38 @@ test("starting a dispatch reaches the agent service with N", async ({
   );
 });
 
+test("starting an evaluation reaches the agent service with set and tiny", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/#/scoreboard");
+  await expect(page.getByRole("heading", { name: "Scoreboard" })).toBeVisible();
+  await page.getByLabel("Claim agents at once").selectOption("4");
+  await page.getByLabel("Evaluation set").selectOption("held_out");
+  await page.getByLabel("Claims to work").selectOption("tiny");
+  await page.getByRole("button", { name: "Start evaluation" }).click();
+  await expect
+    .poll(async () => {
+      const response = await request.get("http://127.0.0.1:8003/starts");
+      const starts = (await response.json()) as {
+        kind: string;
+        n: number;
+        set_name: string;
+        tiny: boolean;
+      }[];
+      return starts.find((start) => start.kind === "evaluation");
+    })
+    .toMatchObject({
+      kind: "evaluation",
+      n: 4,
+      set_name: "held_out",
+      tiny: true,
+    });
+  await expect(page.getByText("The agent service is not running.")).toHaveCount(
+    0,
+  );
+});
+
 test("a claim opens in full", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "CLM-1001" }).click();
@@ -144,4 +176,146 @@ test("the claim instructions are read only", async ({ page }) => {
     "work one claim at a time",
   );
   await expect(page.getByRole("textbox")).toHaveCount(0);
+});
+
+test("an evaluation appears on the scoreboard and links to its copy page", async ({
+  page,
+  request,
+}) => {
+  const before = (await (await request.get("/api/claims")).json()) as {
+    claim_id: string;
+    status: string;
+  }[];
+  const created = await request.post("/api/runs", {
+    data: {
+      kind: "evaluation",
+      n: 5,
+      set_name: "evaluation",
+      tiny: true,
+      model: "openai/gpt-6-luna",
+      reasoning_effort: "low",
+    },
+  });
+  expect(created.ok()).toBe(true);
+  const run = (await created.json()) as {
+    run_id: string;
+    claim_ids: string[];
+  };
+  expect(run.claim_ids).toHaveLength(5);
+  const [first, second] = run.claim_ids;
+
+  expect((await request.post(`/api/claims/${first}/start`)).ok()).toBe(true);
+  expect(
+    (
+      await request.post(`/api/claims/${first}/decision`, {
+        data: {
+          decision: "approve",
+          payout: 100,
+          reason: "Covered.",
+          policy_section: "Section 3, Trip Delay",
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(`/api/claims/${first}/payment`, {
+        data: { amount: 100 },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(`/api/claims/${first}/model-calls`, {
+        data: {
+          run_id: run.run_id,
+          model: "openai/gpt-6-luna",
+          prompt_tokens: 100,
+          completion_tokens: 10,
+          total_tokens: 110,
+          cost: 0.05,
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(`/api/claims/${first}/work`, {
+        data: { run_id: run.run_id, seconds: 1.5 },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect((await request.post(`/api/claims/${second}/start`)).ok()).toBe(true);
+  expect(
+    (
+      await request.post(`/api/claims/${second}/decision`, {
+        data: {
+          decision: "decline",
+          payout: 0,
+          reason: "Not covered.",
+          policy_section: "Section 4, General Exclusions",
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(`/api/claims/${second}/model-calls`, {
+        data: {
+          run_id: run.run_id,
+          model: "openai/gpt-6-luna",
+          prompt_tokens: 100,
+          completion_tokens: 10,
+          total_tokens: 110,
+          cost: 0.05,
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(`/api/claims/${second}/work`, {
+        data: { run_id: run.run_id, seconds: 2.5 },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(`/api/runs/${run.run_id}/finish`, {
+        data: { status: "finished" },
+      })
+    ).ok(),
+  ).toBe(true);
+
+  await page.goto("/#/scoreboard");
+  const link = page.getByRole("link", { name: run.run_id });
+  await expect(link).toBeVisible();
+  const row = page.locator("tr", { has: link });
+  await expect(row).toContainText("Finished");
+  await expect(row).toContainText("60.0%");
+  await expect(row).toContainText("40.0%");
+  await expect(row).toContainText("$150.00");
+  await expect(row).toContainText("$0.02");
+  await expect(row).toContainText("0.8s");
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`#/scoreboard/${run.run_id}$`));
+  await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible();
+  const copyLink = page.getByRole("link", { name: first });
+  await expect(copyLink).toBeVisible();
+  const missRow = page.locator("tr", { has: copyLink });
+  await expect(missRow.getByText("Miss")).toBeVisible();
+  await copyLink.click();
+  await expect(page).toHaveURL(new RegExp(`#/claims/${first}$`));
+  await expect(page.getByRole("button", { name: "Sign off" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Run the agent" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("link", { name: "View evaluation" }),
+  ).toHaveAttribute("href", `#/scoreboard/${run.run_id}`);
+  const after = (await (await request.get("/api/claims")).json()) as {
+    claim_id: string;
+    status: string;
+  }[];
+  expect(after).toEqual(before);
 });
