@@ -1,0 +1,209 @@
+# Plan: Week 3 infrastructure with Terraform and AWS Emulator
+
+This plan replaces Supabase in Week 3 with Postgres on Amazon RDS. Terraform describes the infrastructure in a new `infra/` folder, we rehearse on AWS Emulator, and the Week 3 notebooks connect to whichever of the two we choose: the emulator or real AWS.
+
+The product stays on SQLite through Week 2. The work is in two parts:
+
+- **Part A, phases 1 to 3, can be built now.** It adds `infra/` and the notebooks' connection helper. It doesn't touch `backend/`, `agent/`, `dashboard/` or the Week 2 labs.
+- **Part B, phases 4 to 6, starts after the Week 2 Day 5 build.** It moves the product to Postgres and updates the Week 3 briefs and notebooks.
+
+## The approach
+
+### Terraform owns the database, the notebooks own the rest
+
+| Created by | What |
+|---|---|
+| Terraform | The RDS Postgres instance, its security group and its parameter group |
+| The notebooks, as now | Lambda functions, Function URLs, roles, logs, the Gateway, Policy and Memory |
+| The AgentCore CLI, as now | AgentCore Runtime |
+
+The notebooks teach by creating their resources step by step, and they have their own teardown. Moving those resources into Terraform would remove the lesson and give them two owners.
+
+### Two targets, one set of Terraform files
+
+`UNDERCOVER_TARGET` is `emulator` (the default) or `aws`. Each target has its own variables file and its own state file, so an emulator run can never change or delete something on real AWS.
+
+Every command checks the account before it does anything. The emulator's account is always `000000000000`. The `emulator` target stops on any other account, and the `aws` target stops on that one.
+
+### What the emulator can and can't do
+
+We tried 1.0.1285 with small throwaway functions:
+
+| Part | On the emulator |
+|---|---|
+| Lambda, public Function URL, roles, logs | Works |
+| Memory, with both of the lab's strategies | Works, but records hold the raw messages because no model runs |
+| Lambda Function URL with IAM sign-in | Refuses unsigned requests; signed requests not tried |
+| Gateway with OpenAPI or MCP server targets | **Doesn't work.** It reports `READY` but lists no tools |
+| Policy in `ENFORCE` mode | **Doesn't work.** A $4,800 payment went through |
+| RDS, and Terraform itself | **Not tried yet.** Phase 1 finds out |
+| AgentCore Runtime with `agentcore deploy` | Not tried yet. Phase 6 finds out |
+
+The emulator loses everything when it stops. Starting it again means applying Terraform and seeding the database again, so one command does all of that.
+
+### The database
+
+- **On AWS:** one small single-AZ Postgres instance, `db.t4g.micro`, with a public endpoint, because Lambda and AgentCore Runtime have no fixed addresses outside a VPC. Its port is open to the internet. A long random password and verified TLS protect it, and it holds only fictional data. A real insurer would use a private network.
+- **On the emulator:** the same Terraform resource, if phase 1 shows that it gives us a Postgres we can connect to. If it doesn't, a local Postgres container serves the data, on `127.0.0.1` only, and Terraform still creates the RDS instance on the emulator to rehearse it. The helper hides the difference from the notebooks.
+
+## The files
+
+```
+infra/
+  README.md                     how to install, start, switch target and tear down
+  versions.tf                   Terraform and AWS provider versions
+  main.tf                       the database and its security and parameter groups
+  variables.tf
+  outputs.tf                    host, port, database name and username
+  emulator.tfvars
+  aws.tfvars
+  undercover-infra-policy.json  the RDS and security group permissions the undercover user lacks
+  manage.py                     up, down, status
+labs/
+  week3_infra.py                the notebooks' connection helper
+```
+
+`infra/.terraform.lock.hcl` is committed. `.gitignore` gains `.terraform/`, `*.tfstate*` and `*.tfplan`, since state files hold the password.
+
+`DB_PASSWORD` goes in `.env`, like the other secrets, and reaches Terraform as `TF_VAR_db_password`.
+
+### The commands
+
+| Command | What it does |
+|---|---|
+| `uv run infra/manage.py up` | Checks the account, starts the emulator if it's the target, and applies Terraform |
+| `uv run infra/manage.py status` | Shows the target, account and database, and whether the database answers |
+| `uv run infra/manage.py down` | Destroys what Terraform made, and stops the emulator if `up` started it |
+
+`up` and `down` on `aws` show Terraform's plan and wait for a typed yes. The emulator runs with telemetry off.
+
+### The connection helper
+
+After `load_dotenv(override=True)`, a notebook calls:
+
+```python
+import week3_infra as infra
+
+session = infra.connect()
+database_url = infra.database_url()
+```
+
+- `connect()` points boto3 at the target, checks the account, prints which target is in use and returns the session. It runs after `load_dotenv` so that AWS settings in `.env` can't send an emulator run to real AWS.
+- `database_url()` builds the address from Terraform's outputs and `DB_PASSWORD`. The notebook never prints it.
+- `needs_aws(reason)` stops a cell on the emulator with a clear message. The Gateway and Policy cells use it, so the emulator never shows a success that isn't real.
+
+On the emulator, `requests` and `httpx` must trust its certificate and still reach OpenRouter, so `connect()` writes one bundle with both the public certificates and the emulator's. TLS checks are never turned off.
+
+# Part A: now
+
+## Phase 1: Prove the risky parts
+
+Small trials in a temporary folder, before we build on them. Nothing from this phase is kept except the results.
+
+- [ ] Terraform is installed, and its version is recorded here
+- [ ] Terraform's AWS provider reaches the emulator with normal TLS checks, and `terraform apply` creates a security group
+- [ ] `terraform apply` creates an `aws_db_instance` with Postgres on the emulator
+- [ ] psycopg connects to it, creates a table, writes a row and reads it back. If not, the same check passes on the local Postgres container
+- [ ] A Lambda function on the emulator, with psycopg in its package, reads that row
+- [ ] `terraform destroy` removes everything, and a second `terraform apply` works after the emulator restarts
+- [ ] The results are written into this plan, with the choice between RDS on the emulator and the container
+
+If Terraform can't work with the emulator at all, stop and review the plan.
+
+## Phase 2: The `infra/` folder
+
+- [ ] `terraform fmt -check` and `terraform validate` pass in `infra/`
+- [ ] `manage.py up` takes a stopped emulator to a database that answers, and running it again changes nothing
+- [ ] `manage.py status` shows the emulator's account and never the password
+- [ ] `manage.py down` leaves no Terraform resources and no emulator process that `up` started
+- [ ] Tests show that each target refuses the other's account before Terraform runs
+- [ ] `git status` shows no state file, plan file or password after a full run
+- [ ] `terraform plan` for `aws` has TLS forced on, encrypted storage, the `project = undercover` tag, and no final snapshot or backups left behind to pay for
+- [ ] `infra/README.md` covers Linux, Mac and Windows; on a Mac or Windows the emulator runs in Docker
+
+Nothing is created on AWS in this phase.
+
+## Phase 3: The notebooks' connection
+
+- [ ] `connect()` on the emulator returns a session for account `000000000000`, even with real AWS settings in the environment
+- [ ] `database_url()` gives an address that psycopg can connect to
+- [ ] After `connect()`, `requests` reaches both an emulator Function URL and a public HTTPS site
+- [ ] `needs_aws()` stops a cell on the emulator and does nothing on `aws`
+- [ ] With nothing running, `connect()` says to run `uv run infra/manage.py up`
+- [ ] The tests for the helper use stand-ins, so `npm run check` needs no emulator, Terraform or AWS
+- [ ] `npm run check` is green, and the product still runs on SQLite
+
+Then stop. Week 2's builds go ahead on SQLite.
+
+# Part B: at the start of Week 3
+
+Start this once the Week 2 Day 5 build is finished and committed. Check this part against the code first, since three builds will have changed it.
+
+## Phase 4: The product on Postgres
+
+- **The backend** uses Postgres when `DATABASE_URL` is set and SQLite when it isn't. SQLite stays for the tests, which need no network. It moves to SQLAlchemy, which the Week 3 briefs expect and the `server` dependency group already has.
+- **The agent's progress** uses `PostgresSaver` when `DATABASE_URL` is set and `SqliteSaver` when it isn't.
+- **Sign-in** stays the backend's own from Week 2 Day 5. RDS replaces only Supabase's database, so the `VITE_SUPABASE_*` settings aren't needed.
+- **The data** starts fresh with `npm run seed`. Nothing is copied from `undercover.db`.
+
+Success criteria:
+
+- [ ] The backend's tests pass on SQLite, and again on Postgres
+- [ ] Two workers starting the same claim at once on Postgres: one succeeds and one is refused
+- [ ] No claim can be paid twice on Postgres, and a payout over $1,000 still waits for sign-off
+- [ ] `npm run seed` fills the Postgres database, and the dashboard shows the queue to a signed-in handler
+- [ ] A claim paused for sign-off resumes after the agent restarts, with its progress in Postgres
+- [ ] A run with 25 claim agents finishes without running out of database connections
+- [ ] `docs/TECH_STACK.md` and `docs/STATUS.md` describe both databases
+- [ ] `npm run check` is green
+
+## Phase 5: The Week 3 briefs and notebooks
+
+Every lab gets the helper, and these Supabase parts go:
+
+- The `.replace(":5432/", ":6543/")` on Days 2 to 5. Port 6543 is Supabase's connection pooler, so this would break RDS.
+- The checks for `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, and both settings in the Lambda environment.
+- Supabase in the text of the briefs, the labs and the Week 3 guide. `AGENTS.md` gets its note on Week 3 updated.
+
+| Lab | On the emulator | On AWS |
+|---|---|---|
+| Day 1 | Skipped: its plan, budget and credit checks need a real account | All |
+| Day 2 Lab 1 | Needs no AWS | Needs no AWS |
+| Day 2 Lab 2 | App on Lambda, Function URL, API key | All, with the Gateway and Policy |
+| Day 3 | Context layer on Lambda, Memory | All, with the Gateway |
+| Day 4 Labs 1 and 2 | Decided in phase 6 | All |
+| Day 5 Lab 1 | Decided in phase 6 | All |
+| Day 5 Lab 2 | Teardown of what the emulator ran | All, and a check that no database is left |
+
+The `free` notebooks use Render, which can't reach the emulator. They need a hosted Postgres address in `DATABASE_URL`, so their text says so and they don't use `infra/`.
+
+- [ ] No Supabase setting or port 6543 is left in the Week 3 AWS labs, shown by a search
+- [ ] Day 2 Lab 2 runs on the emulator from the top to the Gateway: `/api/health` gives 200, a claim gives 401 without the key and 200 with it, and the claim comes from Postgres
+- [ ] Its Gateway and Policy cells stop on the emulator and say they need AWS
+- [ ] Day 3's Memory cells run on the emulator, and a search finds the records of the right customer only
+- [ ] Each lab's teardown leaves nothing it created on the emulator
+- [ ] The notebooks are committed without outputs that hold an address, key or password
+
+## Phase 6: Runtime, and the move to AWS
+
+First, a short trial of Day 4 Lab 1's `agentcore deploy` against the emulator. If it doesn't work, Days 4 and 5 are AWS only, and the table above says so.
+
+Then the student creates the database on AWS. Claude Code creates and deletes nothing there unless asked.
+
+1. An administrator attaches `infra/undercover-infra-policy.json` to the `undercover` user, whose course policy has no RDS permissions.
+2. Check the account's free tier and the price of the instance, its storage and its public address. `db.t4g.micro` is listed at about $12 a month before storage. It charges while it runs, whether or not a lab is open.
+3. Set `UNDERCOVER_TARGET=aws`, run `manage.py up`, then `npm run seed`.
+4. Run the labs. After the last one, run `manage.py down`.
+
+- [ ] The trial's result is recorded in this plan and in the table in phase 5
+- [ ] On AWS, a connection without TLS is refused, and the app verifies the server's certificate from its Lambda package
+- [ ] On AWS, Day 2 Lab 2 runs to the end, and `ENFORCE` refuses the $4,800 payment
+- [ ] After `down`, no RDS instance or snapshot tagged `undercover` is left
+- [ ] `npm run check` is green
+
+## Choices to review
+
+1. **Terraform manages only the database.** The notebooks keep creating the rest, as the course teaches it.
+2. **RDS is open to the internet on AWS,** with a strong password and verified TLS. The private alternative needs a VPC and usually a NAT gateway, which costs more and adds setup to every lab.
+3. **SQLite stays after the switch,** for the tests and for running without a database server. Dropping it would leave one database to maintain, but `npm run check` would then need Postgres.
+4. **The emulator is the default target,** so reaching real AWS always takes a deliberate step.
