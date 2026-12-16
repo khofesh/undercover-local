@@ -145,15 +145,15 @@ Rewrite the claim agent in `agent/claim.py` as a hand-written `StateGraph` with 
 
 Change `sign_off_claim` to record the handler and time, set `in_progress`, and notify the agent service after commit without waiting for payment. Add `agent/service.py` with its resume endpoint, startup recovery and per-claim serialization. Make queue runs recover claims left `in_progress` and finish a stopped earlier run. Update the dashboard and its types for the new sign-off flow and handler/time display.
 
-- [ ] A backend test signs off a held claim and sees `in_progress`, a saved sign-off row with handler and time, and no payment; the payment is still refused to a handler without authority and to an unknown handler.
-- [ ] A stub for the agent service receives the resume call only after the claim is committed as `in_progress`; an unreachable service still leaves the sign-off saved with 200 and `in_progress`.
-- [ ] Calling `pay_claim` after sign-off records the payment once, moves the claim to `decided`, and the payment response carries the handler and sign-off time; a second payment call is treated as done; a different amount is 409.
-- [ ] A stub-model service test resumes a paused claim on the same thread, pays it once, ends `decided` with the handler and time, and leaves one decision and one payment.
-- [ ] A stopped mid-claim claim is picked up by the service/next run with the same thread and attempt count; a signed-off claim is picked up when the service was away; a failed claim still returns to `waiting` with attempts increased and starts fresh next time.
-- [ ] A queue run with unfinished earlier run and an `in_progress` claim first resumes that claim and marks the earlier run finished with a summary; the new run's cap counts only newly started waiting claims.
-- [ ] `POST /claims/{claim_id}/resume` returns 202 and works through `TestClient`; repeated resumes for the same claim do not create a second decision or payment.
-- [ ] Dashboard vitest tests pass for: the "Sign off" button; signing off shows the claim in progress and keeps polling; the decision panel shows the signer and time; a paid claim shows amount, paid time, handler and sign-off time; existing queue and claim tests still pass.
-- [ ] `npm run check:python` and `npm run check:ts` pass.
+- [x] A backend test signs off a held claim and sees `in_progress`, a saved sign-off row with handler and time, and no payment; the payment is still refused to a handler without authority and to an unknown handler.
+- [x] A stub for the agent service receives the resume call only after the claim is committed as `in_progress`; an unreachable service still leaves the sign-off saved with 200 and `in_progress`.
+- [x] Calling `pay_claim` after sign-off records the payment once, moves the claim to `decided`, and the payment response carries the handler and sign-off time; a second payment call is treated as done; a different amount is 409.
+- [x] A stub-model service test resumes a paused claim on the same thread, pays it once, ends `decided` with the handler and time, and leaves one decision and one payment.
+- [x] A stopped mid-claim claim is picked up by the service/next run with the same thread and attempt count; a signed-off claim is picked up when the service was away; a failed claim still returns to `waiting` with attempts increased and starts fresh next time.
+- [x] A queue run with unfinished earlier run and an `in_progress` claim first resumes that claim and marks the earlier run finished with a summary; the new run's cap counts only newly started waiting claims.
+- [x] `POST /claims/{claim_id}/resume` returns 202 and works through `TestClient`; repeated resumes for the same claim do not create a second decision or payment.
+- [x] Dashboard vitest tests pass for: the "Sign off" button; signing off shows the claim in progress and keeps polling; the decision panel shows the signer and time; a paid claim shows amount, paid time, handler and sign-off time; existing queue and claim tests still pass.
+- [x] `npm run check:python` and `npm run check:ts` pass.
 
 ## Phase 6: end-to-end tests, live checks and handover
 

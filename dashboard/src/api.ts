@@ -45,6 +45,9 @@ export interface Decision {
 export interface Payment {
   amount: number;
   paid_at: string;
+  handler_id?: string | null;
+  handler_name?: string | null;
+  signed_off_at?: string | null;
 }
 
 export interface SignOff {
@@ -68,6 +71,7 @@ export interface Claim {
   documents: ClaimDocument[];
   status: Status;
   attempts: number;
+  thread_id: string | null;
   decision: Decision | null;
   steps: Step[];
   payment: Payment | null;

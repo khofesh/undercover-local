@@ -5,8 +5,9 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from agent import main
+from agent import claim, main
 from agent.queue import RunState, make_tools, run_queue
+from backend import db
 from backend.main import app
 
 
@@ -250,3 +251,79 @@ def test_a_queue_error_finishes_the_run_and_releases_claims(client):
     assert not [
         c for c in main.call("GET", "/api/claims") if c["status"] == "in_progress"
     ]
+
+
+def test_a_queue_run_recovers_in_progress_and_finishes_the_stopped_run():
+    old_run = main.call("POST", "/api/runs", {"limit": 2})
+    main.call(
+        "PUT",
+        f"/api/runs/{old_run['run_id']}/todos",
+        {"todos": [{"task": "Work CLM-1001", "status": "pending"}]},
+    )
+    claim.run(
+        "CLM-1001",
+        stub(
+            tool_call(
+                "record_decision",
+                claim_id="CLM-1001",
+                decision="approve",
+                payout=1500,
+                reason="Covered.",
+                policy_section="Section 3, Trip Delay",
+            ),
+            AIMessage(content="Decided: approve."),
+        ),
+    )
+    paused = record("CLM-1001")
+    assert paused["status"] == "awaiting_signoff"
+    signed = main.call(
+        "POST", "/api/claims/CLM-1001/sign-off", {"handler_id": "HND-01"}
+    )
+    assert signed["status"] == "in_progress"
+    assert signed["payment"] is None
+
+    queue = stub(
+        tool_call("work_claim", claim_id="CLM-1002"),
+        AIMessage(content="Worked one claim."),
+    )
+    summary = run_queue(
+        1,
+        "run-new",
+        queue,
+        models(StubModel(messages=iter([])), decided("CLM-1002")),
+    )
+    assert summary == "Worked one claim."
+
+    conn = db.connect()
+    try:
+        old = conn.execute(
+            "SELECT finished_at, summary FROM runs WHERE run_id = ?",
+            (old_run["run_id"],),
+        ).fetchone()
+    finally:
+        conn.close()
+    assert old["finished_at"]
+    assert "stopped" in old["summary"]
+    assert "picked up by the next run" in old["summary"]
+
+    current = main.call("GET", "/api/runs/current")
+    assert current["run_id"] != old_run["run_id"]
+    assert current["limit"] == 1
+    assert current["summary"] == "Worked one claim."
+    assert current["finished_at"]
+
+    recovered = record("CLM-1001")
+    assert recovered["status"] == "decided"
+    assert recovered["thread_id"] == paused["thread_id"]
+    assert recovered["attempts"] == 0
+    assert recovered["payment"]["amount"] == 1500
+    assert recovered["payment"]["handler_name"] == "Dana Whitfield"
+
+    started = record("CLM-1002")
+    assert started["status"] == "decided"
+    assert started["payment"]["amount"] == 100
+    assert started["attempts"] == 0
+    statuses = [c["status"] for c in main.call("GET", "/api/claims")]
+    assert statuses.count("decided") == 2
+    assert statuses.count("waiting") == 23
+    assert statuses.count("in_progress") == 0

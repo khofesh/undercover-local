@@ -1,12 +1,14 @@
 """The UnderCover backend."""
 
 import json
+import os
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Any
 
+import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 
 from agent import claim
@@ -281,17 +283,6 @@ def set_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
     conn.execute("UPDATE claims SET status = ? WHERE claim_id = ?", (status, claim_id))
 
 
-def record_payment(conn: sqlite3.Connection, claim_id: str, amount: float) -> None:
-    """Record a payment once."""
-    if conn.execute(
-        "SELECT 1 FROM payments WHERE claim_id = ?", (claim_id,)
-    ).fetchone():
-        raise HTTPException(409, f"Claim {claim_id} has already been paid")
-    conn.execute(
-        "INSERT INTO payments (claim_id, amount) VALUES (?, ?)", (claim_id, amount)
-    )
-
-
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, conn: Conn) -> Claim:
     """Mark a waiting claim as in progress on a fresh thread."""
@@ -435,22 +426,33 @@ def pay_claim(claim_id: str, payment: PaymentIn, conn: Conn) -> Claim:
         return claim_record(conn, claim_id)
 
 
+def notify_agent(claim_id: str) -> None:
+    """Tell the agent service to pick up a signed-off claim."""
+    url = os.getenv("UNDERCOVER_AGENT", "http://127.0.0.1:8002")
+    with suppress(httpx.HTTPError):
+        httpx.post(f"{url}/claims/{claim_id}/resume", timeout=2.0)
+
+
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
-def sign_off_claim(claim_id: str, signoff: SignOffIn, conn: Conn) -> Claim:
-    """Sign off a payout over $1,000 as a handler, which releases the payment."""
-    require_status(conn, claim_id, "awaiting_signoff")
-    if not handler(signoff.handler_id)["can_approve_over_limit"]:
-        raise HTTPException(403, f"Handler {signoff.handler_id} cannot sign off")
-    conn.execute(
-        "INSERT INTO signoffs (claim_id, handler_id) VALUES (?, ?)",
-        (claim_id, signoff.handler_id),
-    )
-    payout = conn.execute(
-        "SELECT payout FROM decisions WHERE claim_id = ?", (claim_id,)
-    ).fetchone()["payout"]
-    record_payment(conn, claim_id, payout)
-    set_status(conn, claim_id, "decided")
-    return claim_record(conn, claim_id)
+def sign_off_claim(
+    claim_id: str,
+    signoff: SignOffIn,
+    tasks: BackgroundTasks,
+    conn: Conn,
+) -> Claim:
+    """Sign off a payout over $1,000 as a handler, and send the claim to the agent."""
+    with db.immediate(conn):
+        require_status(conn, claim_id, "awaiting_signoff")
+        if not handler(signoff.handler_id)["can_approve_over_limit"]:
+            raise HTTPException(403, f"Handler {signoff.handler_id} cannot sign off")
+        conn.execute(
+            "INSERT INTO signoffs (claim_id, handler_id) VALUES (?, ?)",
+            (claim_id, signoff.handler_id),
+        )
+        set_status(conn, claim_id, "in_progress")
+        signed = claim_record(conn, claim_id)
+    tasks.add_task(notify_agent, claim_id)
+    return signed
 
 
 @app.post("/api/claims/{claim_id}/run", operation_id="run_agent", status_code=202)

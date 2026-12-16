@@ -36,6 +36,7 @@ def test_seed_empties_every_table_and_loads_the_queue_again(client):
         },
     )
     client.post("/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"})
+    client.post("/api/claims/CLM-1001/payment", json={"amount": 1500})
     run = client.post("/api/runs", json={"limit": 2}).json()
     client.put(
         f"/api/runs/{run['run_id']}/todos",

@@ -144,13 +144,25 @@ def test_over_the_limit_waits_for_sign_off(client):
     assert client.get("/api/claims/CLM-1001").json()["payment"] is None
 
     claim = sign_off(client).json()
-    assert claim["status"] == "decided"
-    assert claim["payment"]["amount"] == 1500
+    assert claim["status"] == "in_progress"
+    assert claim["payment"] is None
     assert claim["signoff"]["handler_id"] == "HND-01"
     assert claim["signoff"]["handler_name"] == "Dana Whitfield"
     assert claim["signoff"]["signed_off_at"]
+
+    paid = pay(client, 1500)
+    assert paid.status_code == 200
+    claim = paid.json()
+    assert claim["status"] == "decided"
+    assert claim["payment"]["amount"] == 1500
+    assert claim["payment"]["handler_id"] == "HND-01"
+    assert claim["payment"]["handler_name"] == "Dana Whitfield"
+    assert claim["payment"]["signed_off_at"] == claim["signoff"]["signed_off_at"]
     assert pay(client, 1500).status_code == 200
     assert pay(client, 1501).status_code == 409
+    conn = db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0] == 1
+    conn.close()
 
 
 def test_cannot_sign_off_a_claim_not_awaiting_it(client):

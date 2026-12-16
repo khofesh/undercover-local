@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -135,6 +136,40 @@ class MissedClaims(AgentMiddleware):
         }
 
 
+STOPPED_SUMMARY = "The run was stopped and picked up by the next run."
+
+
+def recover_in_progress(
+    claim_llm: Callable[[], BaseChatModel] | None = None,
+) -> None:
+    """Resume claims left in progress by an earlier stopped run."""
+    claims = main.call("GET", "/api/claims")
+    for record in claims:
+        if record["status"] != "in_progress":
+            continue
+        claim_id = record["claim_id"]
+        try:
+            model = claim_llm() if claim_llm is not None else None
+            claim.resume_and_release(claim_id, model)
+        except Exception as error:
+            with suppress(Exception):
+                claim.fail(claim_id, error)
+
+
+def finish_stopped_run() -> None:
+    """Finish an earlier run that was stopped before it could finish."""
+    result = main.api("GET", "/api/runs/current")
+    if result.startswith("Error "):
+        return
+    current = json.loads(result)
+    if current["finished_at"] is None:
+        main.call(
+            "POST",
+            f"/api/runs/{current['run_id']}/finish",
+            {"summary": STOPPED_SUMMARY},
+        )
+
+
 def release_running_claims() -> None:
     """Return any claim still in progress to the queue."""
     for c in main.call("GET", "/api/claims"):
@@ -169,6 +204,8 @@ def run_queue(
     claim_llm: Callable[[], BaseChatModel] | None = None,
 ) -> str:
     """Run the queue agent with a cap on claims, and return its summary."""
+    recover_in_progress(claim_llm)
+    finish_stopped_run()
     run_id = main.call("POST", "/api/runs", {"limit": limit})["run_id"]
     state = RunState(limit=limit)
     instructions = main.call("GET", "/api/instructions")["queue"]
