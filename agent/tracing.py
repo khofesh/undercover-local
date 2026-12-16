@@ -11,7 +11,9 @@ from langchain_core.runnables.config import var_child_runnable_config
 from langfuse import Langfuse, propagate_attributes
 from langfuse.langchain import CallbackHandler
 from langfuse.span_filter import is_default_export_span
+from opentelemetry import context as otel_context
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.sdk.trace import ReadableSpan
 
 MIDDLEWARE_HOOKS = (".before_model", ".after_model")
@@ -55,13 +57,18 @@ class Observation:
 
 
 @contextmanager
-def agent(name: str, input: Any, **metadata: str) -> Iterator[Observation]:
+def agent(
+    name: str, input: Any, *, session: str | None = None, **metadata: str
+) -> Iterator[Observation]:
     """Trace one agent's run as an agent observation, with the run's metadata.
 
-    At the root of a trace this also names the trace and sets its metadata. Nested
-    under another agent, as a claim agent is in a queue run, it leaves the trace's
-    own attributes alone, and starts clear of the outer agent's LangChain run, so
-    the outer agent's handler does not record the inner agent's steps a second time.
+    A queue run opens the trace for the run. Claim work opens a trace of its own
+    in the claim's session, clear of a queue run's trace, so one claim's work
+    stays together and never mixes with another claim's. Nested under another
+    agent without a session, as a claim agent used to be in a queue run, it
+    leaves the trace's own attributes alone, and starts clear of the outer
+    agent's LangChain run, so the outer agent's handler does not record the
+    inner agent's steps a second time.
     """
     if not enabled():
         yield Observation()
@@ -69,9 +76,17 @@ def agent(name: str, input: Any, **metadata: str) -> Iterator[Observation]:
     outer_run = var_child_runnable_config.set(None)
     with ExitStack() as stack:
         stack.callback(var_child_runnable_config.reset, outer_run)
-        if not trace.get_current_span().get_span_context().is_valid:
+        if session is not None:
+            token = otel_context.attach(Context())
+            stack.callback(otel_context.detach, token)
+        if (
+            session is not None
+            or not trace.get_current_span().get_span_context().is_valid
+        ):
             stack.enter_context(
-                propagate_attributes(trace_name=name, metadata=metadata)
+                propagate_attributes(
+                    trace_name=name, session_id=session, metadata=metadata
+                )
             )
         observation = stack.enter_context(
             client().start_as_current_observation(

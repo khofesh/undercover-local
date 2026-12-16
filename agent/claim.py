@@ -224,10 +224,18 @@ def record(agent: Any, claim_id: str, thread_id: str) -> str:
     return reply
 
 
-def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
+def run(
+    claim_id: str,
+    thread_id: str,
+    llm: BaseChatModel | None = None,
+    run_id: str | None = None,
+) -> str:
     """Run the claim agent on one claim and return its final reply."""
+    metadata = {"claim_id": claim_id, "thread_id": thread_id}
+    if run_id is not None:
+        metadata["run_id"] = run_id
     with tracing.agent(
-        "claim-agent", {"claim_id": claim_id}, claim_id=claim_id, thread_id=thread_id
+        "claim-agent", {"claim_id": claim_id}, session=thread_id, **metadata
     ) as observation:
         reply = work(claim_id, thread_id, llm)
         current = main.call("GET", f"/api/claims/{claim_id}")

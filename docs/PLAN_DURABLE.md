@@ -104,10 +104,10 @@ Add `backend/payout.py` with the rules and validation from `labs/week2day1_payou
 
 Extend `agent/tracing.py` so claim work carries a Langfuse session id equal to the claim's thread id, along with the existing trace name and metadata. Make sure a claim's observation is its own trace in that session rather than mixing claims from a queue run into one session, and that a resumed claim uses the same session id. Keep tracing off when keys are absent or `LANGFUSE_TRACING_ENABLED=false`, and flush at the end of command-line and service work.
 
-- [ ] Unit tests with tracing disabled assert no client is created and no network is needed.
-- [ ] A test with a stand-in for Langfuse asserts `session_id` is the thread id for claim work, metadata includes `claim_id`, `thread_id` and `run_id`, and two observations with the same thread id use the same session id.
-- [ ] A test asserts a queue's own trace and its claims' sessions are separate, and that claim work from a queue run does not put all claims in one session.
-- [ ] `npm run check:python` passes, including with `.env` not loaded by the test fixture.
+- [x] Unit tests with tracing disabled assert no client is created and no network is needed.
+- [x] A test with a stand-in for Langfuse asserts `session_id` is the thread id for claim work, metadata includes `claim_id`, `thread_id` and `run_id`, and two observations with the same thread id use the same session id.
+- [x] A test asserts a queue's own trace and its claims' sessions are separate, and that claim work from a queue run does not put all claims in one session.
+- [x] `npm run check:python` passes, including with `.env` not loaded by the test fixture.
 - [ ] Live verification through Langfuse's API is part of Phase 6, after the graph and service exist.
 
 ## Phase 3: WAL, seeding and settings

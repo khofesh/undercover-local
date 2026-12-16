@@ -84,7 +84,10 @@ def make_tools(
         state.started.add(claim_id)
         try:
             reply = claim.run(
-                claim_id, f"{claim_id}-{uuid.uuid4().hex[:8]}", claim_llm()
+                claim_id,
+                f"{claim_id}-{uuid.uuid4().hex[:8]}",
+                claim_llm(),
+                run_id=run_id,
             )
         except Exception as error:
             try:
