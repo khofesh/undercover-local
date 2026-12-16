@@ -108,7 +108,7 @@ Extend `agent/tracing.py` so claim work carries a Langfuse session id equal to t
 - [x] A test with a stand-in for Langfuse asserts `session_id` is the thread id for claim work, metadata includes `claim_id`, `thread_id` and `run_id`, and two observations with the same thread id use the same session id.
 - [x] A test asserts a queue's own trace and its claims' sessions are separate, and that claim work from a queue run does not put all claims in one session.
 - [x] `npm run check:python` passes, including with `.env` not loaded by the test fixture.
-- [ ] Live verification through Langfuse's API is part of Phase 6, after the graph and service exist.
+- [x] Live verification through Langfuse's API is part of Phase 6, after the graph and service exist.
 
 ## Phase 3: WAL, seeding and settings
 
@@ -159,11 +159,11 @@ Change `sign_off_claim` to record the handler and time, set `in_progress`, and n
 
 Add a stand-in agent service for the end-to-end tests on port 8003 and point the test backend's `UNDERCOVER_AGENT` at it. Update Playwright configuration to use its own backend database and checkpoints file and never call the development agent service. Update the e2e tests for the new workflow. Update `docs/SPEC.md`'s section on working the queue without changing its Rules, plus `docs/TECH_STACK.md`, `docs/PROCESS.md`, `docs/STATUS.md` and the README where needed.
 
-- [ ] `npm run e2e` passes. Its sign-off test selects a handler on the dashboard, clicks "Sign off", sees the claim show in progress, and checks that the stand-in on port 8003 received the resume call for that claim; it never contacts the service on port 8002. The under-limit, decision, queue, run, steps, reading and instructions tests still pass with the updated wording.
-- [ ] `npm run check` passes with `.env` moved out of the way, with no Langfuse or OpenRouter keys needed; every Python and TypeScript test uses stubs and no model.
-- [ ] After `npm run seed` and `npm run dev`, a live run capped at five claims on the default model works five claims. A claim over the limit waits for sign-off; signing it off on the dashboard (checked with the Playwright MCP server, or a Playwright script and screenshots if the MCP server is not set up) shows it as paid within five seconds, with the handler and the time.
-- [ ] Killing a live run after a claim's first steps and starting the next run carries that claim on with the same thread, attempts unchanged and one decision.
-- [ ] During a live run, no request or agent step fails with `database is locked`, and the dashboard keeps refreshing while the agent works.
-- [ ] Through Langfuse's API, the held claim's session id is its thread id and contains traces from before the pause and after the sign-off.
-- [ ] `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md` and `docs/STATUS.md` describe the product as it now is, including `npm run seed`, the agent service on port 8002, `UNDERCOVER_CHECKPOINTS`, the sign-off and payment flow, and the WAL databases.
-- [ ] All phases are ticked off in this plan and committed without `--no-verify`.
+- [x] `npm run e2e` passes. Its sign-off test selects a handler on the dashboard, clicks "Sign off", sees the claim show in progress, and checks that the stand-in on port 8003 received the resume call for that claim; it never contacts the service on port 8002. The under-limit, decision, queue, run, steps, reading and instructions tests still pass with the updated wording.
+- [x] `npm run check` passes with `.env` moved out of the way, with no Langfuse or OpenRouter keys needed; every Python and TypeScript test uses stubs and no model.
+- [x] After `npm run seed` and `npm run dev`, a live run capped at five claims on the default model works five claims. A claim over the limit waits for sign-off; signing it off on the dashboard (checked with the Playwright MCP server, or a Playwright script and screenshots if the MCP server is not set up) shows it as paid within five seconds, with the handler and the time.
+- [x] Killing a live run after a claim's first steps and starting the next run carries that claim on with the same thread, attempts unchanged and one decision.
+- [x] During a live run, no request or agent step fails with `database is locked`, and the dashboard keeps refreshing while the agent works.
+- [x] Through Langfuse's API, the held claim's session id is its thread id and contains traces from before the pause and after the sign-off.
+- [x] `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md` and `docs/STATUS.md` describe the product as it now is, including `npm run seed`, the agent service on port 8002, `UNDERCOVER_CHECKPOINTS`, the sign-off and payment flow, and the WAL databases.
+- [x] All phases are ticked off in this plan and committed without `--no-verify`.

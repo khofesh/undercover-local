@@ -1,13 +1,14 @@
 # Tech stack
 
-- `backend/`: FastAPI and SQLite. Every API operation has an `operation_id`, a one-line docstring and no optional inputs. Paying a claim is a separate operation that takes the amount.
-- `agent/`: two agents built with LangChain's `create_agent` on OpenRouter, with no other agent framework.
-  - The queue agent plans a run, keeps its to-do list through the backend and hands each claim to a fresh claim agent.
-  - The claim agent works one claim from a clean start, looking up the sections of the wording and manual it needs.
-  - Both reach claims, documents and instructions only through the backend's API. They use `deepseek/deepseek-v4.1-flash` with low reasoning effort by default, or the model in the environment variable `MODEL_NAME` if set, such as `openrouter/free`.
-  - Model retries, the claim agent's call limit and the queue agent's check for missed claims are LangChain middleware. Problems that need the backend's state, such as a second failed attempt, are enforced there.
-- `dashboard/`: React, Vite and TypeScript. It shows the current run and its to-do list, each claim's steps and the sections the agent read, and both sets of instructions.
-- `e2e/`: Playwright tests.
-- `data/`: the business data the backend starts from. The agent never sees `data/evals/`, which holds the answer key.
+- `backend/`: FastAPI and SQLite in WAL mode with a 30-second busy timeout. Every API operation has an `operation_id`, a one-line docstring and no optional inputs. Payout rules live in `backend/payout.py`, reading the plans and approval limit from `data/`. Paying a claim is a separate operation that takes the amount, is idempotent for a repeat, and records any handler sign-off. `npm run seed` empties the tables and reloads the queue, policies and customers from `data/`.
+- `agent/`: two agents on OpenRouter, reaching claims, documents and instructions only through the backend's API.
+  - The queue agent uses LangChain's `create_agent` with middleware. It plans a run, keeps its to-do list in the backend, hands each claim to a claim agent, resumes claims left in progress and finishes a stopped earlier run before starting a new one.
+  - The claim agent is a hand-written LangGraph `StateGraph`: an agent node, a tools node, a check node, an approval interrupt and a payment node. It records every step on the claim, retries failed model calls and stops after 30 model calls. Progress is saved after every node with LangGraph's synchronous `SqliteSaver` in `checkpoints.db` or the path in `UNDERCOVER_CHECKPOINTS`; the checkpointer uses WAL and a 30-second busy timeout, and graph runs use `durability="sync"`. Each fresh start gets a new thread id. Where the backend marks an over-$1,000 approval `awaiting_signoff`, the graph calls `interrupt()`; after sign-off it resumes and pays.
+  - `agent/service.py` is the agent's small FastAPI web service on port 8002, or the address in `UNDERCOVER_AGENT`. The backend notifies it after a sign-off commits, and it resumes that claim's thread in the background. On startup it picks up claims left in progress. `uv run -m agent` still starts queue runs or works one claim from the command line.
+  - Both use `deepseek/deepseek-v4.1-flash` with low reasoning effort by default, or the model in `MODEL_NAME` if set. The claim agent's payout tool calls the backend's payout operation.
+  - Tracing sends a claim's work to Langfuse in a session equal to its thread id, with `claim_id`, `thread_id` and `run_id` metadata. Tracing is off without the keys or with `LANGFUSE_TRACING_ENABLED=false`.
+- `dashboard/`: React, Vite and TypeScript. It shows the current run, the queue, each claim's steps and the sections read. A claim awaiting sign-off has a handler picker and "Sign off"; once signed off it shows in progress while the agent pays, and a paid claim shows the amount, payment time, signer and sign-off time.
+- `e2e/`: Playwright tests with a stand-in agent service on port 8003, their own database and checkpoints file, and no call to the development agent service.
+- `data/`: the business data the backend seeds from. The agent never sees `data/evals/`, which holds the answer key.
 
-Python 3.12 with uv, all in the root `pyproject.toml`. Node 26. The OpenRouter key is `OPENROUTER_API_KEY` in `.env`.
+Python 3.12 with uv, all in the root `pyproject.toml`. Node 26. Keys are in `.env`; `npm run dev` and `npm run seed` pass `.env` to their Python processes, and tests do not load it. The OpenRouter key is `OPENROUTER_API_KEY`.

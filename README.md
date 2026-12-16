@@ -43,13 +43,13 @@ The product is built from Week 1 Day 3 onwards. On the build in your working tre
    OPENROUTER_API_KEY=your-key-here
    ```
 
-3. Start the backend and dashboard:
+3. Start the backend, the agent service and the dashboard:
 
    ```bash
    npm run dev
    ```
 
-   Open http://localhost:5173. The backend runs at http://localhost:8000.
+   Open http://localhost:5173. The backend runs at http://localhost:8000 and the agent service at http://127.0.0.1:8002.
 
 4. In a second terminal, with the backend still running, run the agent:
 
@@ -59,7 +59,7 @@ The product is built from Week 1 Day 3 onwards. On the build in your working tre
    uv run -m agent CLM-1001      # one claim
    ```
 
-The database is `undercover.db` at the repo root, created and seeded on first start. To start from fresh data, stop `npm run dev` with `Ctrl+C`, delete `undercover.db`, and start it again.
+The backend database is `undercover.db` and the agent's saved progress is `checkpoints.db`, both at the repo root; `UNDERCOVER_DB` and `UNDERCOVER_CHECKPOINTS` override their paths. The backend is seeded on first start. To reload the queue from `data/` while everything is running, run `npm run seed`. To start from nothing, stop `npm run dev`, delete both database files, and start it again.
 
 Run every check with:
 
