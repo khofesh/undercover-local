@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Claim, ClaimSummary, Run } from "./api";
+import type { Claim, ClaimSummary, Dispatch, DispatchClaim } from "./api";
 
 export type Routes = Record<string, unknown>;
 
@@ -34,14 +34,35 @@ export function summary(overrides: Partial<ClaimSummary> = {}): ClaimSummary {
   };
 }
 
-export function run(overrides: Partial<Run> = {}): Run {
+export function dispatchClaim(
+  overrides: Partial<DispatchClaim> = {},
+): DispatchClaim {
+  return {
+    claim_id: "CLM-1001",
+    claim_type: "trip_delay",
+    summary: "Flight home canceled",
+    status: "waiting",
+    attempts: 0,
+    decision: null,
+    payout: null,
+    ...overrides,
+  };
+}
+
+export function dispatch(overrides: Partial<Dispatch> = {}): Dispatch {
   return {
     run_id: "RUN-1",
-    limit: 5,
+    status: "running",
+    n: 3,
+    model: "openai/gpt-6-luna",
+    reasoning_effort: "low",
     started_at: "2026-11-27 10:00:00",
     finished_at: null,
+    elapsed: 2.5,
+    model_cost: 0.0123,
+    work_time: 1.5,
+    claims: [],
     summary: null,
-    todos: [],
     ...overrides,
   };
 }

@@ -213,6 +213,18 @@ th:last-child {
   background: var(--sea-green);
 }
 
+.chip-run-running {
+  background: var(--marigold);
+}
+
+.chip-run-finished {
+  background: var(--sea-green);
+}
+
+.chip-run-stopped {
+  background: var(--coral);
+}
+
 .decision-approve {
   color: var(--green-text);
   font-weight: 600;
@@ -425,6 +437,37 @@ select {
   margin: 0.25rem 0 0;
   font-family: var(--serif);
   font-size: 1.1rem;
+}
+
+.dispatch-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.dispatch-claims {
+  margin-top: 0.75rem;
+}
+
+.dispatch-summary {
+  margin-top: 1rem;
+}
+
+.summary-counts {
+  display: flex;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.summary-counts strong {
+  font-family: var(--mono);
+  font-size: 1.1rem;
+}
+
+.summary-claim {
+  margin-right: 0.75rem;
 }
 
 @media (max-width: 800px) {

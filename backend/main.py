@@ -1,22 +1,26 @@
 """The UnderCover backend."""
 
 import json
-import os
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
-import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 
 from agent import claim
-from backend import db
+from backend import agent_service, db
 from backend.models import (
+    AwaitingPayout,
     Claim,
     ClaimSummary,
     DecisionIn,
+    Dispatch,
+    DispatchClaim,
+    DispatchIn,
+    DispatchSummary,
     FinishIn,
     Handler,
     Instructions,
@@ -33,6 +37,7 @@ from backend.models import (
     RunIn,
     Section,
     SignOffIn,
+    StartedRun,
     StepIn,
     Text,
     WorkTime,
@@ -503,11 +508,99 @@ def pay_claim(claim_id: str, payment: PaymentIn, conn: Conn) -> Claim:
         return claim_record(conn, claim_id)
 
 
-def notify_agent(claim_id: str) -> None:
-    """Tell the agent service to pick up a signed-off claim."""
-    url = os.getenv("UNDERCOVER_AGENT", "http://127.0.0.1:8002")
-    with suppress(httpx.HTTPError):
-        httpx.post(f"{url}/claims/{claim_id}/resume", timeout=2.0)
+def elapsed_seconds(started_at: str, finished_at: str | None) -> float:
+    """Return the wall time between a run's start and its finish or now."""
+    start = datetime.fromisoformat(started_at)
+    end = (
+        datetime.fromisoformat(finished_at)
+        if finished_at
+        else datetime.now(UTC).replace(tzinfo=None)
+    )
+    return max((end - start).total_seconds(), 0.0)
+
+
+def dispatch_summary(rows: list[sqlite3.Row]) -> DispatchSummary:
+    """Build a dispatch's summary from its claims and decisions."""
+    return DispatchSummary(
+        approved=sum(1 for row in rows if row["decision"] == "approve"),
+        declined=sum(1 for row in rows if row["decision"] == "decline"),
+        referred=sum(1 for row in rows if row["decision"] == "refer"),
+        awaiting_signoff=[
+            AwaitingPayout(claim_id=row["claim_id"], payout=row["payout"])
+            for row in rows
+            if row["status"] == "awaiting_signoff"
+        ],
+        left_for_handler=[
+            row["claim_id"]
+            for row in rows
+            if row["decision"] == "refer"
+            and row["policy_section"] == "Left for a handler"
+        ],
+        in_progress=[row["claim_id"] for row in rows if row["status"] == "in_progress"],
+    )
+
+
+@app.post("/api/dispatches", operation_id="start_dispatch", status_code=202)
+def start_dispatch(dispatch: DispatchIn) -> StartedRun:
+    """Ask the agent service to start a dispatch with N claim agents."""
+    return StartedRun.model_validate(agent_service.start_dispatch(dispatch.n))
+
+
+@app.get("/api/dispatches/current", operation_id="get_current_dispatch")
+def get_current_dispatch(conn: Conn) -> Dispatch:
+    """Get the latest dispatch with its claims, cost, work time and summary."""
+    latest = conn.execute(
+        "SELECT run_id FROM runs WHERE kind = 'dispatch' ORDER BY rowid DESC LIMIT 1"
+    ).fetchone()
+    if latest is None:
+        raise HTTPException(404, "No dispatch yet")
+    run = find(conn, "runs", "run_id", latest["run_id"])
+    rows = conn.execute(
+        "SELECT c.claim_id, c.data, c.status, c.attempts,"
+        " d.decision, d.payout, d.policy_section"
+        " FROM run_claims rc"
+        " JOIN claims c ON c.claim_id = rc.claim_id"
+        " LEFT JOIN decisions d ON d.claim_id = c.claim_id"
+        " WHERE rc.run_id = ? ORDER BY rc.position",
+        (run["run_id"],),
+    ).fetchall()
+    model_cost = conn.execute(
+        "SELECT COALESCE(SUM(cost), 0) FROM model_calls WHERE run_id = ?",
+        (run["run_id"],),
+    ).fetchone()[0]
+    work_time = conn.execute(
+        "SELECT COALESCE(SUM(seconds), 0) FROM claim_work WHERE run_id = ?",
+        (run["run_id"],),
+    ).fetchone()[0]
+    claims = [
+        DispatchClaim.model_validate(
+            {
+                "claim_id": row["claim_id"],
+                "claim_type": json.loads(row["data"])["claim_type"],
+                "summary": json.loads(row["data"])["summary"],
+                "status": row["status"],
+                "attempts": row["attempts"],
+                "decision": row["decision"],
+                "payout": row["payout"],
+            }
+        )
+        for row in rows
+    ]
+    finished = run["status"] in ("finished", "stopped")
+    return Dispatch(
+        run_id=run["run_id"],
+        status=run["status"],
+        n=run["n"],
+        model=run["model"],
+        reasoning_effort=run["reasoning_effort"],
+        started_at=run["started_at"],
+        finished_at=run["finished_at"],
+        elapsed=elapsed_seconds(run["started_at"], run["finished_at"]),
+        model_cost=float(model_cost),
+        work_time=float(work_time),
+        claims=claims,
+        summary=dispatch_summary(rows) if finished else None,
+    )
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
@@ -528,7 +621,7 @@ def sign_off_claim(
         )
         set_status(conn, claim_id, "in_progress")
         signed = claim_record(conn, claim_id)
-    tasks.add_task(notify_agent, claim_id)
+    tasks.add_task(agent_service.resume, claim_id)
     return signed
 
 

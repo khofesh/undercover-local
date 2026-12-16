@@ -1,5 +1,8 @@
 """The dispatcher: a no-model graph that fans claims out to claim agents."""
 
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, TypedDict, cast
 
 from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
@@ -7,10 +10,30 @@ from langgraph.errors import NodeError
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, Send
 
-from agent import claim, main, service
+from agent import claim, main
 
 RATE_LIMIT_ERRORS = (ModelRateLimitError, ModelTimeoutError)
 RETRY_POLICY = RetryPolicy(max_attempts=3, retry_on=RATE_LIMIT_ERRORS)
+_resuming: set[str] = set()
+_resuming_guard = threading.Lock()
+
+
+@contextmanager
+def resuming(claim_id: str) -> Iterator[None]:
+    """Mark a claim the service is resuming after sign-off."""
+    with _resuming_guard:
+        _resuming.add(claim_id)
+    try:
+        yield
+    finally:
+        with _resuming_guard:
+            _resuming.discard(claim_id)
+
+
+def is_resuming(claim_id: str) -> bool:
+    """Say whether the service is resuming a claim after sign-off."""
+    with _resuming_guard:
+        return claim_id in _resuming
 
 
 class Dispatch(TypedDict):
@@ -29,7 +52,7 @@ def dispatch_claims() -> list[str]:
                 record
                 for record in claims
                 if record["status"] in ("waiting", "in_progress")
-                and not service.is_resuming(record["claim_id"])
+                and not is_resuming(record["claim_id"])
             ),
             key=lambda record: (record["submitted_on"], record["claim_id"]),
         )

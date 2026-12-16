@@ -26,6 +26,25 @@ test("the queue shows every claim", async ({ page }) => {
   await expect(page.locator("tbody tr")).toHaveCount(25);
 });
 
+test("starting a dispatch reaches the agent service with N", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  await page.getByLabel("Claim agents at once").selectOption("5");
+  await page.getByRole("button", { name: "Start dispatch" }).click();
+  await expect
+    .poll(async () => {
+      const response = await request.get("http://127.0.0.1:8003/starts");
+      const starts = (await response.json()) as { kind: string; n: number }[];
+      return starts.find((start) => start.kind === "dispatch");
+    })
+    .toMatchObject({ kind: "dispatch", n: 5 });
+  await expect(page.getByText("The agent service is not running.")).toHaveCount(
+    0,
+  );
+});
+
 test("a claim opens in full", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "CLM-1001" }).click();

@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { api, type Status } from "./api";
+import { DispatchPanel } from "./DispatchPanel";
 import { DECISION_LABELS, STATUS_LABELS, label, money } from "./format";
 import { useData } from "./hooks";
-import { RunPanel } from "./RunPanel";
 import { StatusChip } from "./StatusChip";
 
 const STATES: Status[] = [
@@ -11,16 +12,65 @@ const STATES: Status[] = [
   "decided",
 ];
 
+const AGENT_COUNTS = Array.from({ length: 25 }, (_, index) => index + 1);
+
 export function Queue() {
-  const { data: claims, error } = useData(api.listClaims, 3000);
-  const { data: run } = useData(api.getCurrentRun, 3000);
+  const {
+    data: claims,
+    error,
+    reload: reloadClaims,
+  } = useData(api.listClaims, 3000);
+  const { data: dispatch, reload: reloadDispatch } = useData(
+    api.getCurrentDispatch,
+    3000,
+  );
+  const [n, setN] = useState(3);
+  const [startError, setStartError] = useState<string>();
 
   if (error) return <p className="alert">{error}</p>;
   if (!claims) return <p className="muted">Loading the queue</p>;
 
+  const startDispatch = () => {
+    setStartError(undefined);
+    api
+      .startDispatch(n)
+      .then(() => {
+        reloadDispatch();
+        reloadClaims();
+      })
+      .catch((reason: unknown) => {
+        setStartError(String(reason));
+      });
+  };
+
   return (
     <>
-      <RunPanel run={run} />
+      <section className="panel" aria-label="Start a dispatch">
+        <h2>Start a dispatch</h2>
+        <div className="dispatch-controls">
+          <label>
+            Claim agents at once{" "}
+            <select
+              aria-label="Claim agents at once"
+              value={n}
+              onChange={(event) => {
+                setN(Number(event.target.value));
+              }}
+            >
+              {AGENT_COUNTS.map((count) => (
+                <option key={count} value={count}>
+                  {count}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={startDispatch}>
+            Start dispatch
+          </button>
+        </div>
+        {startError && <p className="alert">{startError}</p>}
+      </section>
+      <DispatchPanel dispatch={dispatch} />
       <div className="tiles">
         {STATES.map((state) => (
           <div className="tile" key={state}>

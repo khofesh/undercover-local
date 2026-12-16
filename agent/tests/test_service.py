@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from agent import claim, main, service
+from agent import claim, dispatcher, main, service
 from backend import db
 from backend.main import app
 
@@ -281,6 +281,74 @@ def test_service_marks_claims_it_is_resuming(client):
         assert service.is_resuming("CLM-1001")
         assert not service.is_resuming("CLM-1002")
     assert not service.is_resuming("CLM-1001")
+
+
+def test_dispatch_start_creates_finishes_and_records_the_run(client, monkeypatch):
+    monkeypatch.delenv("MODEL_NAME", raising=False)
+    seen: list[tuple[str, int]] = []
+    monkeypatch.setattr(dispatcher, "run", lambda run_id, n: seen.append((run_id, n)))
+    monkeypatch.setattr(service, "recover_with_retry", lambda: None)
+    with TestClient(service.app) as service_client:
+        response = service_client.post("/dispatches", json={"n": 5})
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+    assert seen == [(run_id, 5)]
+    assert service._active_run["run_id"] is None
+    run = query_run(run_id)
+    assert run["kind"] == "dispatch"
+    assert run["n"] == 5
+    assert run["model"] == "openai/gpt-6-luna"
+    assert run["reasoning_effort"] == "low"
+    assert run["status"] == "finished"
+    assert run["finished_at"]
+
+    monkeypatch.setenv("MODEL_NAME", "openrouter/free")
+    with TestClient(service.app) as service_client:
+        response = service_client.post("/dispatches", json={"n": 1})
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+    run = query_run(run_id)
+    assert run["model"] == "openrouter/free"
+    assert run["reasoning_effort"] == "none"
+    assert run["status"] == "finished"
+
+
+def query_run(run_id):
+    conn = db.connect()
+    try:
+        return dict(
+            conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        )
+    finally:
+        conn.close()
+
+
+def test_dispatch_start_refuses_while_another_run_is_active(client, monkeypatch):
+    monkeypatch.setattr(service, "recover_with_retry", lambda: None)
+    service._active_run["run_id"] = "RUN-active"
+    try:
+        with TestClient(service.app) as service_client:
+            response = service_client.post("/dispatches", json={"n": 3})
+    finally:
+        service._active_run["run_id"] = None
+    assert response.status_code == 409
+    assert response.json()["detail"] == "A dispatch or evaluation is already running."
+
+
+def test_dispatch_start_marks_the_run_stopped_when_the_dispatcher_fails(
+    client, monkeypatch
+):
+    def fail(run_id, n):
+        raise RuntimeError("dispatcher failed")
+
+    monkeypatch.setattr(dispatcher, "run", fail)
+    monkeypatch.setattr(service, "recover_with_retry", lambda: None)
+    with TestClient(service.app) as service_client:
+        response = service_client.post("/dispatches", json={"n": 1})
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+    assert query_run(run_id)["status"] == "stopped"
+    assert service._active_run["run_id"] is None
 
 
 def test_health(monkeypatch):

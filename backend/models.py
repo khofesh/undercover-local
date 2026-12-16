@@ -251,6 +251,53 @@ class RunIn(BaseModel):
     reasoning_effort: str
 
 
+class DispatchIn(BaseModel):
+    n: int = Field(ge=1, le=25)
+
+
+class StartedRun(BaseModel):
+    run_id: str
+
+
+class DispatchClaim(BaseModel):
+    claim_id: str
+    claim_type: str
+    summary: str
+    status: Status
+    attempts: int
+    decision: DecisionKind | None
+    payout: float | None
+
+
+class AwaitingPayout(BaseModel):
+    claim_id: str
+    payout: float
+
+
+class DispatchSummary(BaseModel):
+    approved: int
+    declined: int
+    referred: int
+    awaiting_signoff: list[AwaitingPayout]
+    left_for_handler: list[str]
+    in_progress: list[str]
+
+
+class Dispatch(BaseModel):
+    run_id: str
+    status: RunStatus
+    n: int
+    model: str
+    reasoning_effort: str
+    started_at: str
+    finished_at: str | None
+    elapsed: float
+    model_cost: float
+    work_time: float
+    claims: list[DispatchClaim]
+    summary: DispatchSummary | None
+
+
 class RunClaimsIn(BaseModel):
     claim_ids: list[str]
 

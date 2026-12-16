@@ -2,7 +2,7 @@ export type Status = "waiting" | "in_progress" | "awaiting_signoff" | "decided";
 export type DecisionKind = "approve" | "decline" | "refer";
 export type StepKind =
   "tool_call" | "tool_result" | "message" | "reading" | "error";
-export type TodoStatus = "pending" | "in_progress" | "done" | "handler";
+export type RunStatus = "running" | "finished" | "stopped";
 
 export interface ClaimSummary {
   claim_id: string;
@@ -78,18 +78,43 @@ export interface Claim {
   signoff: SignOff | null;
 }
 
-export interface Todo {
-  task: string;
-  status: TodoStatus;
+export interface DispatchClaim {
+  claim_id: string;
+  claim_type: string;
+  summary: string;
+  status: Status;
+  attempts: number;
+  decision: DecisionKind | null;
+  payout: number | null;
 }
 
-export interface Run {
+export interface AwaitingPayout {
+  claim_id: string;
+  payout: number;
+}
+
+export interface DispatchSummary {
+  approved: number;
+  declined: number;
+  referred: number;
+  awaiting_signoff: AwaitingPayout[];
+  left_for_handler: string[];
+  in_progress: string[];
+}
+
+export interface Dispatch {
   run_id: string;
-  limit: number;
+  status: RunStatus;
+  n: number;
+  model: string;
+  reasoning_effort: string;
   started_at: string;
   finished_at: string | null;
-  summary: string | null;
-  todos: Todo[];
+  elapsed: number;
+  model_cost: number;
+  work_time: number;
+  claims: DispatchClaim[];
+  summary: DispatchSummary | null;
 }
 
 export interface Instructions {
@@ -171,7 +196,9 @@ export const api = {
   getPolicy: (id: string) => request<Policy>(`/api/policies/${id}`),
   getClaimHistory: (id: string) =>
     request<PreviousClaim[]>(`/api/customers/${id}/claims`),
-  getCurrentRun: () => requestIfFound<Run>("/api/runs/current"),
+  getCurrentDispatch: () => requestIfFound<Dispatch>("/api/dispatches/current"),
+  startDispatch: (n: number) =>
+    post<{ run_id: string }>("/api/dispatches", { n }),
   getInstructions: () => request<Instructions>("/api/instructions"),
   listHandlers: () => request<Handler[]>("/api/handlers"),
   runAgent: (id: string) =>

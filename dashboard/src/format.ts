@@ -1,12 +1,32 @@
-import type { DecisionKind, Status } from "./api";
+import type { DecisionKind, RunStatus, Status } from "./api";
 
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
 });
 
+const modelDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+
 export function money(amount: number): string {
   return dollars.format(amount);
+}
+
+export function modelCost(amount: number): string {
+  return modelDollars.format(amount);
+}
+
+export function duration(seconds: number): string {
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60)
+    return `${String(minutes)}m ${String(Math.round(seconds % 60))}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${String(hours)}h ${String(minutes % 60)}m`;
 }
 
 export function label(value: string): string {
@@ -25,4 +45,10 @@ export const DECISION_LABELS: Record<DecisionKind, string> = {
   approve: "Approved",
   decline: "Declined",
   refer: "Referred",
+};
+
+export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
+  running: "Running",
+  finished: "Finished",
+  stopped: "Stopped",
 };
