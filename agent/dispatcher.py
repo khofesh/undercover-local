@@ -8,6 +8,7 @@ from typing import Any, TypedDict, cast
 from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langgraph.errors import NodeError
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import RetryPolicy, Send
 
 from agent import claim, main
@@ -96,10 +97,13 @@ def fan_out(state: Dispatch) -> list[Send]:
 def work_node(run_id: str):
     """Build the worker node for one run."""
 
-    def work_claim(claim_id: str) -> dict[str, Any]:
+    def work_claim(claim_id: str, runtime: Runtime) -> dict[str, Any]:
+        attempt = runtime.execution_info.node_attempt if runtime.execution_info else 1
         try:
             claim.work_claim(claim_id, run_id)
-        except RATE_LIMIT_ERRORS:
+        except RATE_LIMIT_ERRORS as error:
+            if attempt >= RETRY_POLICY.max_attempts:
+                return leave_in_progress(claim_id, NodeError("work_claim", error))
             raise
         except Exception:
             current = main.call("GET", f"/api/claims/{claim_id}")
@@ -107,7 +111,9 @@ def work_node(run_id: str):
                 return {}
             try:
                 claim.work_claim(claim_id, run_id)
-            except RATE_LIMIT_ERRORS:
+            except RATE_LIMIT_ERRORS as error:
+                if attempt >= RETRY_POLICY.max_attempts:
+                    return leave_in_progress(claim_id, NodeError("work_claim", error))
                 raise
             except Exception:
                 return {}

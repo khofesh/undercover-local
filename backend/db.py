@@ -214,6 +214,7 @@ def migrate(conn: sqlite3.Connection) -> None:
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
     }
+    conn.execute("DROP TABLE IF EXISTS todos")
     if "runs" in tables:
         run_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()
@@ -221,7 +222,6 @@ def migrate(conn: sqlite3.Connection) -> None:
         if "kind" not in run_columns:
             conn.execute("DROP TABLE IF EXISTS run_claims")
             conn.execute("DROP TABLE runs")
-    conn.execute("DROP TABLE IF EXISTS todos")
     claim_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(claims)").fetchall()
     }

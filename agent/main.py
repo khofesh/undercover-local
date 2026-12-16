@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
@@ -13,6 +14,7 @@ BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-6-luna"
 MODEL_TIMEOUT = 120
+RATE_LIMITER = InMemoryRateLimiter(requests_per_second=0.3, max_bucket_size=1)
 STEP_LENGTH = 400
 
 
@@ -45,7 +47,7 @@ def model_settings() -> tuple[str, str]:
 
 
 def model() -> ChatOpenAI:
-    """Return the configured model, with low reasoning effort by default."""
+    """Return the configured model, paced under OpenRouter's new-account limit."""
     name, effort = model_settings()
     return ChatOpenAI(
         model=name,
@@ -53,6 +55,7 @@ def model() -> ChatOpenAI:
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=None if effort == "none" else effort,
         timeout=MODEL_TIMEOUT,
+        rate_limiter=RATE_LIMITER,
     )
 
 

@@ -433,6 +433,7 @@ def test_model_name(monkeypatch):
     assert main.model().model_name == "openai/gpt-6-luna"
     assert main.model().reasoning_effort == "low"
     assert main.model().request_timeout == main.MODEL_TIMEOUT
+    assert main.model().rate_limiter is main.RATE_LIMITER
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
     assert main.model_settings() == ("openrouter/free", "none")
     assert main.model().model_name == "openrouter/free"

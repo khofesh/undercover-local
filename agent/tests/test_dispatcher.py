@@ -313,6 +313,32 @@ def test_rate_limit_retries_running_out_leave_claim_in_progress(client, monkeypa
     assert all(row["run_id"] == run["run_id"] for row in works)
 
 
+def test_parallel_rate_limit_exhaustion_does_not_fail_the_dispatch(client, monkeypatch):
+    choose(monkeypatch, "CLM-1001", "CLM-1002")
+    limited = AlwaysRateLimited(messages=iter([]), responder=lambda _: AIMessage())
+    calls = 0
+
+    def model():
+        nonlocal calls
+        calls += 1
+        return limited
+
+    monkeypatch.setattr(main, "model", model)
+    run = create_dispatch(n=2)
+    dispatcher.run(run["run_id"], 2)
+    for claim_id in ("CLM-1001", "CLM-1002"):
+        current = record(claim_id)
+        assert current["status"] == "in_progress"
+        assert current["attempts"] == 0
+        assert current["decision"] is None
+    assert calls == 6
+    works = query("SELECT claim_id FROM claim_work")
+    assert len(works) == 6
+    assert all(
+        row["run_id"] == run["run_id"] for row in query("SELECT run_id FROM claim_work")
+    )
+
+
 def test_a_bad_claim_is_retried_once_referred_and_never_stops_the_dispatch(
     client, monkeypatch
 ):

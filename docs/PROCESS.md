@@ -37,6 +37,7 @@ When the last phase is done, run `npm run check` and report the results.
 - Never use `git commit --no-verify`.
 - Never lower a threshold, turn off a rule or exclude a file to get a green run. If a rule looks wrong, stop and ask.
 - Pass `.env` only to `npm run dev` and `npm run seed`; tests must pass with it moved aside.
+- For live runs with the real model, reseed once with `npm run seed` and keep to the runs the current plan names. Do not rerun for a better number.
 - Keep `docs/STATUS.md` up to date.
 - Never push.
 - Don't open `data/evals/` unless you're asked to.

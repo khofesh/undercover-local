@@ -129,6 +129,51 @@ def test_seed_clears_evaluation_copies_and_reseeds_the_answer_key(client):
     assert client.get("/api/claims/CLM-1001").json()["steps"] == []
 
 
+def test_migration_retires_old_runs_and_todos_with_foreign_keys():
+    conn = sqlite3.connect(db.path())
+    conn.executescript(
+        """
+        CREATE TABLE runs (
+            run_id TEXT PRIMARY KEY,
+            claim_limit INTEGER NOT NULL,
+            started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            finished_at TEXT,
+            summary TEXT
+        );
+        CREATE TABLE todos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT NOT NULL REFERENCES runs,
+            position INTEGER NOT NULL,
+            task TEXT NOT NULL,
+            status TEXT NOT NULL
+        );
+        INSERT INTO runs (run_id, claim_limit) VALUES ('RUN-old', 5);
+        INSERT INTO todos (run_id, position, task, status)
+            VALUES ('RUN-old', 0, 'Work CLM-1001', 'pending');
+        """
+    )
+    conn.commit()
+    conn.close()
+    db.init()
+    conn = db.connect()
+    try:
+        tables = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert "todos" not in tables
+        run_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()
+        }
+        assert "kind" in run_columns
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 25
+    finally:
+        conn.close()
+
+
 def test_seed_while_another_connection_is_open(client):
     conn = db.connect()
     conn.execute("BEGIN")

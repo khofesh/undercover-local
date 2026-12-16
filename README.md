@@ -60,19 +60,17 @@ The product is built from Week 1 Day 3 onwards. On the build in your working tre
    - agent service: http://127.0.0.1:8002
    - dashboard: http://localhost:5173
 
-5. In a second terminal, with `npm run dev` still running, run the agent:
+5. In the dashboard (http://localhost:5173), choose N claim agents at once and click **Start dispatch** on the Queue page. To work one claim from the command line while `npm run dev` is running:
 
    ```bash
-   uv run -m agent --limit 5     # a run capped at five claims
-   uv run -m agent               # every waiting claim
    uv run -m agent CLM-1001      # one claim
    ```
 
-6. To sign off a payout over $1,000, open the claim in the dashboard (http://localhost:5173), choose a handler next to "Waiting for sign-off" and click **Sign off**. The claim shows as in progress while the agent service pays it, then shows the paid amount, handler and sign-off time.
+6. To sign off a payout over $1,000, open the claim in the dashboard, choose a handler next to "Waiting for sign-off" and click **Sign off**. The claim shows as in progress while the agent service pays it, then shows the paid amount, handler and sign-off time. The **Scoreboard** page starts evaluations on the evaluation or held-out set and shows their measures.
 
 Optional Langfuse tracing keys go in `.env` too: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`.
 
-The backend database is `undercover.db` and the agent's saved progress is `checkpoints.db`, both at the repo root; `UNDERCOVER_DB` and `UNDERCOVER_CHECKPOINTS` override their paths, and `UNDERCOVER_AGENT` overrides the agent service address. The backend is seeded on first start. To reload the queue, policies and customers from `data/`, run `npm run seed`. To start from nothing, stop `npm run dev`, delete both database files, and start it again. Use `MODEL_NAME` in `.env` to pick another model, such as `openrouter/free`.
+The backend database is `undercover.db` and the agent's saved progress is `checkpoints.db`, both at the repo root; `UNDERCOVER_DB` and `UNDERCOVER_CHECKPOINTS` override their paths, and `UNDERCOVER_AGENT` overrides the agent service address. The backend is seeded on first start. To reload the queue, policies, customers and answer-key tables from `data/` and clear the scoreboard, run `npm run seed`. To start from nothing, stop `npm run dev`, delete both database files, and start it again. The default model is `openai/gpt-6-luna` at low reasoning effort; use `MODEL_NAME` in `.env` to pick another model, such as `openrouter/free`.
 
 Run every check with:
 
