@@ -1,0 +1,183 @@
+"""The UnderCover database: SQLite, seeded from data/ on first start."""
+
+import json
+import os
+import re
+import sqlite3
+from collections.abc import Iterator
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+DATA = Path(__file__).parent.parent / "data"
+INSTRUCTIONS = Path(__file__).parent / "instructions"
+DOCUMENTS = {
+    "policy_wording": "policy_wording.md",
+    "claims_manual": "claims_manual.md",
+}
+SECTION = re.compile(r"^## (\d+)\. (.+)$", re.MULTILINE)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS claims (
+    claim_id TEXT PRIMARY KEY,
+    policy_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS customers (customer_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL REFERENCES claims,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    claim_id TEXT PRIMARY KEY REFERENCES claims,
+    decision TEXT NOT NULL,
+    payout REAL NOT NULL,
+    reason TEXT NOT NULL,
+    policy_section TEXT NOT NULL,
+    decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS payments (
+    claim_id TEXT PRIMARY KEY REFERENCES claims,
+    amount REAL NOT NULL,
+    paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS signoffs (
+    claim_id TEXT PRIMARY KEY REFERENCES claims,
+    handler_id TEXT NOT NULL,
+    signed_off_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    claim_limit INTEGER NOT NULL,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    summary TEXT
+);
+CREATE TABLE IF NOT EXISTS todos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES runs,
+    position INTEGER NOT NULL,
+    task TEXT NOT NULL,
+    status TEXT NOT NULL
+);
+"""
+
+
+def load(name: str) -> Any:
+    """Load one JSON file from data/."""
+    return json.loads((DATA / name).read_text(encoding="utf-8"))
+
+
+@cache
+def company() -> dict[str, Any]:
+    """Return the company settings."""
+    return load("company.json")
+
+
+@cache
+def plans() -> dict[str, Any]:
+    """Return the plans and add-ons."""
+    return load("plans.json")
+
+
+@cache
+def handlers() -> list[dict[str, Any]]:
+    """Return the claims handlers."""
+    return load("handlers.json")
+
+
+def policy_wording() -> str:
+    """Return the policy wording."""
+    return (DATA / "policy_wording.md").read_text(encoding="utf-8")
+
+
+def document(name: str) -> str:
+    """Return one document's markdown by name."""
+    return (DATA / DOCUMENTS[name]).read_text(encoding="utf-8")
+
+
+def sections(name: str) -> list[dict[str, str]]:
+    """Return a document's sections: each number and title."""
+    return [
+        {"section": match.group(1), "title": match.group(2)}
+        for match in SECTION.finditer(document(name))
+    ]
+
+
+def section(name: str, number: str) -> str:
+    """Return one section of a document as markdown."""
+    text = document(name)
+    matches = list(SECTION.finditer(text))
+    for index, match in enumerate(matches):
+        if match.group(1) == number:
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            return text[match.start() : end].strip() + "\n"
+    raise KeyError(number)
+
+
+def instructions() -> dict[str, str]:
+    """Return the queue and claim instructions."""
+    return {
+        name: (INSTRUCTIONS / f"{name}.md").read_text(encoding="utf-8")
+        for name in ("queue", "claim")
+    }
+
+
+def path() -> str:
+    """Return the database path, from UNDERCOVER_DB or undercover.db."""
+    return os.getenv("UNDERCOVER_DB", "undercover.db")
+
+
+def connect() -> sqlite3.Connection:
+    """Open a connection to the database."""
+    conn = sqlite3.connect(path(), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def connection() -> Iterator[sqlite3.Connection]:
+    """Yield a connection for one request, committing at the end."""
+    conn = connect()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def init() -> None:
+    """Create the tables and seed them from data/ if they are empty."""
+    conn = connect()
+    with conn:
+        conn.executescript(SCHEMA)
+        if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
+            seed(conn)
+    conn.close()
+
+
+def seed(conn: sqlite3.Connection) -> None:
+    """Load the queue, policies and customers. data/evals is never read."""
+    conn.executemany(
+        "INSERT INTO policies VALUES (?, ?)",
+        [(p["policy_id"], json.dumps(p)) for p in load("policies.json")],
+    )
+    conn.executemany(
+        "INSERT INTO customers VALUES (?, ?)",
+        [(c["customer_id"], json.dumps(c)) for c in load("customers.json")],
+    )
+    conn.executemany(
+        "INSERT INTO claims (claim_id, policy_id, customer_id, status, data)"
+        " VALUES (?, ?, ?, 'waiting', ?)",
+        [
+            (c["claim_id"], c["policy_id"], c["customer_id"], json.dumps(c))
+            for c in load("claims.json")
+        ],
+    )

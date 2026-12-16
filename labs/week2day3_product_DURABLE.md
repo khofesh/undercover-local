@@ -6,7 +6,7 @@ SIDENOTE: For consistency with the course, please read `labs/week2day3.ipynb` an
 
 ## Where we're heading
 
-UnderCover moves to the cloud next month. Before then we want the agent's recent improvements in the product, our records in a hosted database, and an agent that can wait for people and carry on after a restart.
+UnderCover moves to the cloud next month. Before then we want the agent's recent improvements in the product, and an agent that can wait for people and carry on after a restart.
 
 An experiment by our team showed how to make the agent better: a payout tool, in `labs/week2day1.ipynb`. It isn't in the product yet.
 
@@ -18,7 +18,7 @@ Today, when the agent approves a payout over $1,000, its work on the claim ends.
 
 2. **Tracing in Langfuse.** Trace every claim the agent works in Langfuse, as in `labs/week2day1.ipynb`. Everything that happens on one claim should be easy to find together, including work that carries on after a pause.
 
-3. **Our records on Supabase.** Move the backend's database to the Supabase database in `DATABASE_URL` in `.env`, the session pooler connection string from today's lab. Reseeding must work on Supabase. The tests keep running on SQLite and need no network.
+3. **Our records, and a way to start them afresh.** The backend's records stay in SQLite, in `undercover.db` or the path in `UNDERCOVER_DB`. Add `npm run seed`, which empties every table and loads the queue again from `data/`, and works while `npm run dev` is running. The tests use databases of their own and need no network.
 
 4. **A sign-off picks the claim back up.** When the agent approves a payout over the limit, it stops and waits for a handler, keeping everything it has worked out. As soon as a handler signs off on the dashboard, the agent picks the claim up from where it stopped and pays it. Between the sign-off and the payment, the claim shows as in progress. If the agent isn't running at that moment, it picks the claim up the next time it runs. The payment records who signed off and when. A handler can only sign off for now; rejecting a held payout comes later. The system still blocks any payout over the limit without a sign-off, whatever the agent does.
 
@@ -30,14 +30,14 @@ Today, when the agent approves a payout over $1,000, its work on the claim ends.
 
 - **The claim agent** becomes a hand-written LangGraph graph, with its own state, nodes and edges, in place of `create_agent`. The queue agent stays on `create_agent`. The graph keeps what the middleware does today: every step recorded on the claim, refusals returned to the model, and at most 30 model calls.
 - **Paying** is a step of the graph for every approval: straight after the decision when no sign-off is needed, and after the sign-off when it is. The graph waits for a sign-off with LangGraph's `interrupt()` when the backend says a claim needs one, and never applies the limit itself. The claim agent loses its `pay_claim` tool, and its instructions change to match. A sign-off records who signed off and when, and no longer pays.
-- **Progress** is saved after every step with LangGraph's Postgres checkpointer, in the same Supabase database, with `durability="sync"`. The agent stays synchronous, with the synchronous checkpointer, because async Postgres connections don't work with Windows' default event loop.
+- **Progress** is saved after every step with LangGraph's SQLite checkpointer, `SqliteSaver`, with `durability="sync"`, as in the lab. It goes in a file of the agent's own, `checkpoints.db` at the repo root or the path in `UNDERCOVER_CHECKPOINTS`, so the agent still reaches our records only through the backend's API. A claim gets a new thread id each time it starts afresh, so a reseed never meets an old claim's checkpoints. The agent stays synchronous, with the synchronous checkpointer.
 - **The agent's service** is a small web service of its own, the agent's entry point, which `npm run dev` starts beside the backend and the dashboard. Its address is `UNDERCOVER_AGENT` in the environment, or `http://127.0.0.1:8002`. The backend calls it after each sign-off, and it picks that claim back up. `uv run -m agent` still starts runs, and a run first carries on with any claim that was stopped or signed off while the agent was away. In the cloud the agent will run as a service like this, separate from the app. The service is a fourth part of the agent beside the three in `docs/CODE_STANDARDS.md`, and the graph's nodes take the place of the middleware.
 - **A sign-off** reaches the agent only once it is saved. The backend doesn't wait for the payment, and the sign-off stands if the agent can't be reached.
-- **The database:** the backend uses Supabase only when `DATABASE_URL` is in its environment. `npm run dev` passes `.env` and the tests never do. Use SQLAlchemy Core, so each query is written once for SQLite and Postgres. Keep all our tables, the checkpointer's included, in a schema of their own, `undercover`, set on the Postgres connection so the queries stay the same on SQLite. The free plan allows 15 connections at once through the session pooler, across every process, so use at most 4 connections in each.
+- **The databases:** the backend and the agent each use Python's `sqlite3` with plain SQL, as the backend does today. Several threads and processes now use these files at once, so both turn on write-ahead logging (`PRAGMA journal_mode=WAL`) and wait up to 30 seconds for a lock rather than fail. SQLite allows one writer at a time, so keep each write transaction short, and never hold one open during a model call or a request to another service. An operation that checks something and then writes does both in one transaction, started with `BEGIN IMMEDIATE`, or in one conditional update. Both files stay out of git.
 - **Langfuse:** the keys are in `.env`. Each claim's work goes in one Langfuse session, named after the claim and its thread.
 - **The payout operation** takes the approval limit from our settings in `data/company.json`.
 - **Windows:** everything `npm run dev` starts must work on Windows too (`docs/PROCESS.md`).
-- **The Supabase MCP server** is set up for Claude Code, read-only and limited to our project, so you can look at the tables as you build.
+- **The settings:** `npm run dev` and `npm run seed` pass `.env`, and the tests never do.
 
 ## What stays the same
 
@@ -48,10 +48,10 @@ Today, when the agent approves a payout over $1,000, its work on the claim ends.
 
 ## What done looks like
 
-- `npm run check` is green with `.env` moved out of the way, so it needs no Supabase, Langfuse or OpenRouter. It has tests on a stub model for each new behavior: the payout operation; the pause before a payout over the limit; a sign-off resuming the claim and paying it once; a claim stopped partway carrying on from its last step with the same attempt and one decision; a claim that fails with an error starting afresh; and a repeated decision or payment counting as done. The end-to-end tests check that a sign-off on the dashboard reaches the agent's service, using a stand-in for it on port 8003, so they never reach the one `npm run dev` starts; the Python tests cover the resume and the payment.
-- After reseeding Supabase, a run capped at five claims on the default model works five claims. A claim over the limit waits for a sign-off. Signed off on the dashboard through the Playwright MCP server, it shows as paid within five seconds, with the handler and the time.
+- `npm run check` is green with `.env` moved out of the way, so it needs no Langfuse or OpenRouter. It has tests on a stub model for each new behavior: the payout operation; the pause before a payout over the limit; a sign-off resuming the claim and paying it once; a claim stopped partway carrying on from its last step with the same attempt and one decision; a claim that fails with an error starting afresh; and a repeated decision or payment counting as done. The end-to-end tests check that a sign-off on the dashboard reaches the agent's service, using a stand-in for it on port 8003, so they never reach the one `npm run dev` starts; the Python tests cover the resume and the payment.
+- After `npm run seed`, a run capped at five claims on the default model works five claims. A claim over the limit waits for a sign-off. Signed off on the dashboard through the Playwright MCP server, it shows as paid within five seconds, with the handler and the time.
 - A run killed after a claim's first steps carries on with the same thread the next time, with the attempts unchanged and one decision.
-- During the live run, Supabase shows no more than 12 connections, counting the connections in `pg_stat_activity` whose user is postgres, through the Supabase MCP server.
+- During the live run, nothing fails with `database is locked`, and the dashboard keeps refreshing while the agent works.
 - Through Langfuse's API, the held claim's session has traces from before and after the sign-off.
 - `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md` and `docs/STATUS.md` describe the product as it now is.
 

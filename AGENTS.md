@@ -38,7 +38,7 @@ The pilot's agent runs from the command line, as the lectures show: `uv run -m a
 |---|---|---|---|
 | Week 1 Day 3 | none | `docs/SPEC.md` is the brief | The pilot: the backend, the dashboard and a first agent |
 | Week 1 Day 5 | `week1day5_product_HARNESS.md` | `docs/HARNESS.md` | The agent's harness: its tools, middleware and instructions |
-| Week 2 Day 3 | `week2day3_product_DURABLE.md` | `docs/DURABLE.md` | Durable state: Supabase and the claim agent as a LangGraph graph |
+| Week 2 Day 3 | `week2day3_product_DURABLE.md` | `docs/DURABLE.md` | Durable state: the claim agent as a LangGraph graph, with its progress saved in SQLite |
 | Week 2 Day 4 | `week2day4_product_SWARM.md` | `docs/SWARM.md` | A dispatcher with a swarm of claim agents, and evaluations |
 | Week 2 Day 5 | `week2day5_product_IMPROVE.md` | `docs/IMPROVE.md` | The agent's configuration in versions, an improver agent and sign-in |
 | Week 3 Day 2 | `week3day2_product_SECURE.md` | `docs/SECURE.md` | The agent's API key, a check for hidden instructions, and the app ready for AWS Lambda |
@@ -46,6 +46,7 @@ The pilot's agent runs from the command line, as the lectures show: `uv run -m a
 | Week 3 Day 4 | `week3day4_product_RUNTIME.md` | `docs/RUNTIME.md` | The agent as an AgentCore app on AgentCore Runtime, and sending decisions back |
 | Week 3 Day 5 | `week3day5_product_COPILOT.md` | `docs/COPILOT.md` | The UnderCover Copilot, a chat for handlers in the dashboard |
 
+- This repo's Week 2 uses SQLite and the backend's own sign-in, where the course's videos and Ed's branches from `week2day3-end` on use Supabase. Don't bring Supabase in from his branches. The Week 3 briefs and labs still describe Supabase.
 - Build only what the documents in `docs/` ask for. A brief in `labs/` is part of the build only once it's in `docs/`. Don't build ahead for a later day, even though you know what's coming.
 - Each brief builds on the product as it stands, which may be the student's own build or Ed's. Where a brief's notes on an earlier build don't match the code, follow their intent.
 - On Week 3 Day 4, Lab 1 moves `runtime/` and `agentcore/` from `setup/setup_week3day4/` to the root of the repo, where the brief expects them.

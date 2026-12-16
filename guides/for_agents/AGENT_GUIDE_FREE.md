@@ -25,7 +25,7 @@ Ed's rule is that no money needs to be spent to take the course. A typical stude
 | W1D5 | Lab 1 is watch-only. `week1day5_lab2free` runs Deep Agents on the free dots.3 Note Preview over three claims in `labs/lab2free_desk`, about 35 requests, so once a day. |
 | W2D1 | `week2day1free`, about 30 requests, with a free Langfuse account. |
 | W2D2 | `week2day2free`, about 40 requests. |
-| W2D3 | `week2day3free`, about 15 requests, with a free Supabase project. |
+| W2D3 | `week2day3free`, about 15 requests. |
 | W2D4 | `week2day4free`, about 35 requests: 5 claims with 3 claim agents at once, 10 to 15 minutes. |
 | W2D5 | `week2day5free`, about 40 requests with one claim from each set, or about 25 if the student stops after round 1. Jev is skipped on free models. |
 
