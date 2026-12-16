@@ -126,20 +126,20 @@ Configure backend SQLite connections with WAL, a 30-second busy timeout and shor
 
 Rewrite the claim agent in `agent/claim.py` as a hand-written `StateGraph` with the nodes and flow above, using `agent/checkpoints.py` and `SqliteSaver` with `durability="sync"`. Store the claim's current `thread_id` on `start_claim`, remove the `pay_claim` tool, keep `calculate_payout` and `record_decision`, and update the claim instructions for automatic payment and the sign-off wait. Make `record_decision` and `pay_claim` idempotent for an identical repeat and transactional. Have errored claims release as today; stopped claims keep `in_progress` and resume on the same thread.
 
-- [ ] `uv run pytest -q backend agent` passes with stub-model tests for:
-  - [ ] an approval within the limit is decided and paid automatically once, without the model calling `pay_claim`;
-  - [ ] an approval the backend marks `awaiting_signoff` stops at the approval interrupt with no payment, and a test checks the saved graph state has the interrupt pending;
-  - [ ] a decline and a referral are decided with no payment;
-  - [ ] every tool call, tool result, reading step and message is recorded in order, including a `calculate_payout` call;
-  - [ ] a tool error or refused decision comes back to the model as a tool result;
-  - [ ] a failed model call is retried; a runaway claim stops after 30 model calls and is released to `waiting` with attempts 1;
-  - [ ] finishing without recording a decision raises and releases on the error path.
-- [ ] A crash-and-resume test stops a claim partway (an uncaught interruption after at least one checkpoint), then builds a new graph and checkpointer on the same file. Resuming the same thread continues from the last step, not from the start, with the same attempt count, one decision and one payment.
-- [ ] A claim that fails with an error returns to `waiting` with attempts increased; its next start gets a new `thread_id` and starts a fresh graph; old checkpoints are not reused.
-- [ ] Backend tests assert an identical repeated `record_decision` or `pay_claim` returns the claim as done with no duplicate row, a different decision returns 409, a payment for another amount returns 409, and the payment still refuses an over-limit payout until a sign-off exists.
-- [ ] A test asserts every fresh `start_claim` gets a new thread id and a reseed does not reuse an old thread id; `UNDERCOVER_CHECKPOINTS` is honored and test checkpoints stay in `tmp_path`.
-- [ ] The claim agent has no `pay_claim` tool, its instructions tell it the system pays approvals and waits for sign-off, and it still reads no files from `data/`.
-- [ ] `npm run check:python` passes.
+- [x] `uv run pytest -q backend agent` passes with stub-model tests for:
+  - [x] an approval within the limit is decided and paid automatically once, without the model calling `pay_claim`;
+  - [x] an approval the backend marks `awaiting_signoff` stops at the approval interrupt with no payment, and a test checks the saved graph state has the interrupt pending;
+  - [x] a decline and a referral are decided with no payment;
+  - [x] every tool call, tool result, reading step and message is recorded in order, including a `calculate_payout` call;
+  - [x] a tool error or refused decision comes back to the model as a tool result;
+  - [x] a failed model call is retried; a runaway claim stops after 30 model calls and is released to `waiting` with attempts 1;
+  - [x] finishing without recording a decision raises and releases on the error path.
+- [x] A crash-and-resume test stops a claim partway (an uncaught interruption after at least one checkpoint), then builds a new graph and checkpointer on the same file. Resuming the same thread continues from the last step, not from the start, with the same attempt count, one decision and one payment.
+- [x] A claim that fails with an error returns to `waiting` with attempts increased; its next start gets a new `thread_id` and starts a fresh graph; old checkpoints are not reused.
+- [x] Backend tests assert an identical repeated `record_decision` or `pay_claim` returns the claim as done with no duplicate row, a different decision returns 409, a payment for another amount returns 409, and the payment still refuses an over-limit payout until a sign-off exists.
+- [x] A test asserts every fresh `start_claim` gets a new thread id and a reseed does not reuse an old thread id; `UNDERCOVER_CHECKPOINTS` is honored and test checkpoints stay in `tmp_path`.
+- [x] The claim agent has no `pay_claim` tool, its instructions tell it the system pays approvals and waits for sign-off, and it still reads no files from `data/`.
+- [x] `npm run check:python` passes.
 
 ## Phase 5: sign-off resumes and pays, the agent service, and the dashboard
 

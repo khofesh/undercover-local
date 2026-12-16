@@ -83,6 +83,9 @@ class Decision(BaseModel):
 class Payment(BaseModel):
     amount: float
     paid_at: str
+    handler_id: str | None = None
+    handler_name: str | None = None
+    signed_off_at: str | None = None
 
 
 class SignOff(BaseModel):
@@ -118,6 +121,7 @@ class Claim(BaseModel):
     documents: list[Document]
     status: Status
     attempts: int
+    thread_id: str | None
     decision: Decision | None
     steps: list[Step]
     payment: Payment | None

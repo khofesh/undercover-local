@@ -20,6 +20,7 @@ def run() -> None:
     conn = db.connect()
     try:
         conn.executescript(db.SCHEMA)
+        db.migrate(conn)
         with db.immediate(conn):
             for table in TABLES:
                 conn.execute(f"DELETE FROM {table}")  # noqa: S608

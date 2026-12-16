@@ -1,26 +1,30 @@
-"""The claim agent: works one claim from a clean start."""
+"""The claim agent: a LangGraph graph that works one claim and saves its progress."""
 
 import json
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, TypedDict, cast
 
-from langchain.agents import create_agent
-from langchain.agents.middleware import (
-    AgentMiddleware,
-    ModelCallLimitMiddleware,
-    ModelRetryMiddleware,
-)
+from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.tools import tool
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
-from agent import main, tracing
+from agent import checkpoints, main, tracing
 
 DOCUMENTS = {
     "policy_wording": "Policy wording",
     "claims_manual": "Claims manual",
 }
-MODEL_CALL_LIMIT = 20
+MODEL_CALL_LIMIT = 30
 
 Benefit = Literal[
     "trip_cancellation",
@@ -146,12 +150,6 @@ def record_decision(
     return main.api("POST", f"/api/claims/{claim_id}/decision", body)
 
 
-@tool
-def pay_claim(claim_id: str, amount: float) -> str:
-    """Pay the approved payout on a claim."""
-    return main.api("POST", f"/api/claims/{claim_id}/payment", {"amount": amount})
-
-
 TOOLS = [
     get_claim,
     get_policy,
@@ -160,8 +158,16 @@ TOOLS = [
     read_section,
     calculate_payout,
     record_decision,
-    pay_claim,
 ]
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
+
+
+class ClaimState(TypedDict):
+    """What the graph keeps for one claim."""
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    claim_id: str
+    model_calls: int
 
 
 def release(claim_id: str, reason: str) -> dict[str, Any]:
@@ -177,67 +183,217 @@ def fail(claim_id: str, error: Exception) -> dict[str, Any] | None:
     return release(claim_id, f"The agent stopped with an error: {error}")
 
 
-def reading(message: ToolMessage, calls: dict[str, dict[str, Any]]) -> str | None:
+def reading(args: dict[str, Any], text: str) -> str | None:
     """Describe a section read as a step, such as 'Claims manual: 9. Repeat claims'."""
-    args = calls.get(message.tool_call_id)
-    if args is None or message.text.startswith("Error "):
+    if text.startswith("Error "):
         return None
     document = DOCUMENTS.get(str(args.get("document")))
-    title = message.text.lstrip("# ").splitlines()[0].strip()
+    if document is None:
+        return None
+    title = text.lstrip("# ").splitlines()[0].strip()
     return f"{document}: {title}"
 
 
-def record_message(
-    message: Any, claim_id: str, calls: dict[str, dict[str, Any]]
-) -> str | None:
-    """Record one message's steps, returning its text when it is a reply."""
-    reply = None
+def record_message(message: Any, claim_id: str) -> None:
+    """Record one message's steps on the claim."""
     for kind, text in main.steps(message):
         main.record_step(claim_id, kind, text)
-        if kind == "message":
-            reply = text
-    if isinstance(message, ToolMessage) and message.name == "read_section":
-        step = reading(message, calls)
-        if step:
-            main.record_step(claim_id, "reading", step)
-    if isinstance(message, AIMessage):
-        for call in message.tool_calls:
-            if call["id"] is not None:
-                calls[call["id"]] = call["args"]
-    return reply
 
 
-def record(agent: Any, claim_id: str, thread_id: str) -> str:
-    """Stream the agent and record each step and section read, returning its reply."""
-    reply = ""
-    calls: dict[str, dict[str, Any]] = {}
-    for update in agent.stream(
-        {"messages": [{"role": "user", "content": f"Decide claim {claim_id}."}]},
-        config=tracing.config(thread_id, "claim-graph"),
-        stream_mode="updates",
-    ):
-        for node in update.values():
-            if not node:
-                continue
-            for message in node.get("messages", []):
-                reply = record_message(message, claim_id, calls) or reply
-    return reply
+def invoke_with_retry(model: Any, messages: list[Any], instructions: str) -> AIMessage:
+    """Call the model, retrying twice before giving up."""
+    error: Exception | None = None
+    for _ in range(3):
+        try:
+            reply = model.invoke([SystemMessage(content=instructions), *messages])
+            return cast(AIMessage, reply)
+        except Exception as failure:
+            error = failure
+    if error is None:
+        raise RuntimeError("The model call failed.")
+    raise error
 
 
-def run(
+def make_agent(instructions: str, model: Any):
+    """Build the model node, bound to the claim agent's tools."""
+
+    def agent(state: ClaimState) -> dict[str, Any]:
+        calls = state.get("model_calls", 0)
+        if calls >= MODEL_CALL_LIMIT:
+            raise ModelCallLimitExceededError(calls, calls, None, MODEL_CALL_LIMIT)
+        reply = invoke_with_retry(model, state["messages"], instructions)
+        record_message(reply, state["claim_id"])
+        return {"messages": [reply], "model_calls": calls + 1}
+
+    return agent
+
+
+def tools_node(state: ClaimState) -> dict[str, list[ToolMessage]]:
+    """Run the tools the model asked for and record their results."""
+    last = state["messages"][-1]
+    if not isinstance(last, AIMessage):
+        return {"messages": []}
+    results: list[ToolMessage] = []
+    for call in last.tool_calls:
+        name = call["name"]
+        args = call["args"]
+        try:
+            content = str(TOOLS_BY_NAME[name].invoke(args))
+        except Exception as error:
+            content = f"Error: {error}"
+        message = ToolMessage(content=content, name=name, tool_call_id=call["id"] or "")
+        record_message(message, state["claim_id"])
+        if name == "read_section":
+            step = reading(args, content)
+            if step:
+                main.record_step(state["claim_id"], "reading", step)
+        results.append(message)
+    return {"messages": results}
+
+
+def after_agent(state: ClaimState) -> Literal["tools", "check"]:
+    """Run the tools the model asked for, or check the claim once it is done."""
+    last = state["messages"][-1]
+    if isinstance(last, AIMessage) and last.tool_calls:
+        return "tools"
+    return "check"
+
+
+def check(state: ClaimState) -> Command:
+    """Check the claim in the backend and route to payment, sign-off or the end."""
+    claim = main.call("GET", f"/api/claims/{state['claim_id']}")
+    decision = claim["decision"]
+    if decision is None:
+        if claim["status"] == "in_progress":
+            raise RuntimeError("The agent finished without recording a decision.")
+        return Command(goto=END)
+    if decision["decision"] != "approve":
+        return Command(goto=END)
+    if claim["payment"] is not None:
+        return Command(goto=END)
+    if claim["status"] == "awaiting_signoff":
+        return Command(goto="approval")
+    if claim["status"] == "decided":
+        return Command(goto="pay")
+    raise RuntimeError(
+        f"Claim {state['claim_id']} is {claim['status']} after an approval."
+    )
+
+
+def approval(state: ClaimState) -> dict[str, Any]:
+    """Wait for a handler to approve a payout over the limit."""
+    claim = main.call("GET", f"/api/claims/{state['claim_id']}")
+    decision = claim["decision"]
+    if decision is None:
+        raise RuntimeError("The claim has no decision to wait for sign-off on.")
+    interrupt(
+        {
+            "claim_id": state["claim_id"],
+            "payout": decision["payout"],
+            "reason": decision["reason"],
+        }
+    )
+    return {}
+
+
+def pay(state: ClaimState) -> dict[str, Any]:
+    """Pay the approved payout through the backend."""
+    claim = main.call("GET", f"/api/claims/{state['claim_id']}")
+    decision = claim["decision"]
+    if decision is None:
+        raise RuntimeError("The claim has no decision to pay.")
+    main.call(
+        "POST",
+        f"/api/claims/{state['claim_id']}/payment",
+        {"amount": decision["payout"]},
+    )
+    return {}
+
+
+def build_graph(
+    llm: BaseChatModel,
+    instructions: str,
+    checkpointer: Any = None,
+) -> Any:
+    """Build the claim graph with the checkpointer attached."""
+    model = llm.bind_tools(TOOLS)
+    builder = StateGraph(ClaimState)
+    builder.add_node("agent", make_agent(instructions, model))
+    builder.add_node("tools", tools_node)
+    builder.add_node("check", check)
+    builder.add_node("approval", approval)
+    builder.add_node("pay", pay)
+    builder.add_edge(START, "agent")
+    builder.add_conditional_edges("agent", after_agent, ["tools", "check"])
+    builder.add_edge("tools", "agent")
+    builder.add_edge("approval", "pay")
+    builder.add_edge("pay", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+def graph_for(
+    llm: BaseChatModel | None = None,
+    checkpointer: Any = None,
+) -> Any:
+    """Build the claim graph from the backend's instructions."""
+    instructions = main.call("GET", "/api/instructions")["claim"]
+    return build_graph(
+        llm or main.model(),
+        instructions,
+        checkpointer or checkpoints.saver(),
+    )
+
+
+def reply_of(messages: list[AnyMessage]) -> str:
+    """Return the last reply text from the conversation."""
+    for message in reversed(messages):
+        if isinstance(message, AIMessage) and message.text:
+            return message.text
+    return ""
+
+
+def metadata_of(claim_id: str, thread_id: str, run_id: str | None) -> dict[str, str]:
+    """Build the claim work's tracing metadata."""
+    metadata = {"claim_id": claim_id, "thread_id": thread_id}
+    if run_id is not None:
+        metadata["run_id"] = run_id
+    return metadata
+
+
+def work(
+    claim_id: str,
+    thread_id: str,
+    llm: BaseChatModel | None = None,
+    checkpointer: Any = None,
+    run_id: str | None = None,
+) -> str:
+    """Work a started claim on its thread, returning the agent's last reply."""
+    graph = graph_for(llm, checkpointer)
+    result = graph.invoke(
+        {
+            "messages": [HumanMessage(content=f"Decide claim {claim_id}.")],
+            "claim_id": claim_id,
+            "model_calls": 0,
+        },
+        tracing.config(thread_id, "claim-graph"),
+        durability="sync",
+    )
+    return reply_of(result["messages"])
+
+
+def run_started(
     claim_id: str,
     thread_id: str,
     llm: BaseChatModel | None = None,
     run_id: str | None = None,
+    checkpointer: Any = None,
 ) -> str:
-    """Run the claim agent on one claim and return its final reply."""
-    metadata = {"claim_id": claim_id, "thread_id": thread_id}
-    if run_id is not None:
-        metadata["run_id"] = run_id
+    """Work a claim that has already been started on its thread."""
+    metadata = metadata_of(claim_id, thread_id, run_id)
     with tracing.agent(
         "claim-agent", {"claim_id": claim_id}, session=thread_id, **metadata
     ) as observation:
-        reply = work(claim_id, thread_id, llm)
+        reply = work(claim_id, thread_id, llm, checkpointer, run_id)
         current = main.call("GET", f"/api/claims/{claim_id}")
         observation.finish(
             {
@@ -251,32 +407,105 @@ def run(
         return reply
 
 
-def work(claim_id: str, thread_id: str, llm: BaseChatModel | None) -> str:
-    """Start the claim and let the claim agent work it, returning its reply."""
-    main.call("POST", f"/api/claims/{claim_id}/start")
-    instructions = main.call("GET", "/api/instructions")["claim"]
-    middleware = cast(
-        "list[AgentMiddleware[Any, Any, Any]]",
-        [
-            ModelRetryMiddleware(max_retries=2, on_failure="error"),
-            ModelCallLimitMiddleware(run_limit=MODEL_CALL_LIMIT, exit_behavior="error"),
-        ],
-    )
-    agent = create_agent(
-        llm or main.model(),
-        tools=TOOLS,
-        system_prompt=instructions,
-        middleware=middleware,
-    )
-    return record(agent, claim_id, thread_id)
+def run(
+    claim_id: str,
+    llm: BaseChatModel | None = None,
+    run_id: str | None = None,
+    checkpointer: Any = None,
+) -> str:
+    """Start a waiting claim on a fresh thread and run the claim agent."""
+    started = main.call("POST", f"/api/claims/{claim_id}/start")
+    return run_started(claim_id, started["thread_id"], llm, run_id, checkpointer)
+
+
+def resume(
+    claim_id: str,
+    llm: BaseChatModel | None = None,
+    run_id: str | None = None,
+    checkpointer: Any = None,
+) -> str:
+    """Resume a claim left in progress on its saved thread."""
+    current = main.call("GET", f"/api/claims/{claim_id}")
+    if current["status"] != "in_progress":
+        return ""
+    thread_id = current["thread_id"]
+    if not thread_id:
+        raise RuntimeError(f"Claim {claim_id} has no thread to resume.")
+    metadata = metadata_of(claim_id, thread_id, run_id)
+    with tracing.agent(
+        "claim-agent", {"claim_id": claim_id}, session=thread_id, **metadata
+    ) as observation:
+        graph = graph_for(llm, checkpointer)
+        config = tracing.config(thread_id, "claim-graph")
+        result: Any = None
+        for _ in range(3):
+            state = graph.get_state(config)
+            if state.interrupts:
+                if not current.get("signoff"):
+                    return ""
+                result = graph.invoke(
+                    Command(resume=current["signoff"]), config, durability="sync"
+                )
+            elif state.next:
+                result = graph.invoke(None, config, durability="sync")
+            else:
+                break
+            after = graph.get_state(config)
+            if after.interrupts:
+                current = main.call("GET", f"/api/claims/{claim_id}")
+                if current.get("signoff"):
+                    continue
+            break
+        reply = reply_of(result["messages"]) if result is not None else ""
+        final = main.call("GET", f"/api/claims/{claim_id}")
+        observation.finish(
+            {
+                "status": final["status"],
+                "decision": final["decision"],
+                "reply": reply,
+            }
+        )
+        if final["status"] == "in_progress":
+            raise RuntimeError("The agent finished without recording a decision.")
+        return reply
 
 
 def run_and_release(
-    claim_id: str, thread_id: str, llm: BaseChatModel | None = None
+    claim_id: str,
+    llm: BaseChatModel | None = None,
+    run_id: str | None = None,
 ) -> str:
     """Run the claim agent, releasing the claim if the run fails."""
     try:
-        return run(claim_id, thread_id, llm)
+        return run(claim_id, llm, run_id)
+    except Exception as error:
+        fail(claim_id, error)
+        raise
+
+
+def run_started_and_release(
+    claim_id: str,
+    thread_id: str,
+    llm: BaseChatModel | None = None,
+    run_id: str | None = None,
+) -> str:
+    """Work an already started claim, releasing it if the run fails."""
+    try:
+        return run_started(claim_id, thread_id, llm, run_id)
+    except Exception as error:
+        fail(claim_id, error)
+        raise
+
+
+def resume_and_release(
+    claim_id: str,
+    llm: BaseChatModel | None = None,
+    run_id: str | None = None,
+    checkpointer: Any = None,
+) -> str:
+    """Resume a claim, releasing it if the run fails."""
+    try:
+        return resume(claim_id, llm, run_id, checkpointer)
     except Exception as error:
         fail(claim_id, error)
         raise

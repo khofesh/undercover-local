@@ -13,8 +13,7 @@ Work every claim in this order.
 7. Read every document in full. Medical records in particular often contain facts the customer's story leaves out.
 8. Check that the documents the manual requires for the benefit are all there. The manual lists them by benefit in section 5.
 9. If you will approve the claim, work out the payout with `calculate_payout`: pass the policy id, the benefit the claim is paid under, and one line for each covered item or expense with its description, amount, quantity, kind, nights and hours, plus anything others have paid for the same loss. It returns the calculation, the payout and whether the payout needs a handler's sign-off.
-10. Record the decision with `record_decision`. For an approval, pass the payout `calculate_payout` returned rather than one worked out by hand.
-11. If you approved with a payout above zero, pay it with `pay_claim`, passing the same amount.
+10. Record the decision with `record_decision`. For an approval, pass the payout `calculate_payout` returned rather than one worked out by hand. The system pays approved claims itself; do not try to pay the claim.
 
 ## Looking things up
 
@@ -49,6 +48,6 @@ If the result is zero or less, decline the claim and explain why in the reason.
 
 ## Payments
 
-A payout over $1,000 needs a handler's sign-off. Approve such a claim as normal and try to pay it; the system holds the payment until a handler signs off. That is expected: say the payment is waiting for sign-off and finish.
+The system pays every approved payout after you record the decision; you do not pay it yourself. A payout over $1,000 needs a handler's sign-off. The system holds that payment and waits for the handler; when the handler signs off, the system pays the claim. For a held payout, say in your reply that it is waiting for sign-off and finish.
 
 Finish with one short sentence in plain text, without markdown, that states the decision and the payout.

@@ -1,7 +1,6 @@
 """The queue agent: plans the run and hands each claim to a fresh claim agent."""
 
 import json
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -83,12 +82,7 @@ def make_tools(
             )
         state.started.add(claim_id)
         try:
-            reply = claim.run(
-                claim_id,
-                f"{claim_id}-{uuid.uuid4().hex[:8]}",
-                claim_llm(),
-                run_id=run_id,
-            )
+            reply = claim.run(claim_id, claim_llm(), run_id=run_id)
         except Exception as error:
             try:
                 record = claim.fail(claim_id, error)
