@@ -129,6 +129,8 @@ class Claim(BaseModel):
     steps: list[Step]
     payment: Payment | None
     signoff: SignOff | None
+    original_claim_id: str | None
+    evaluation_id: str | None
 
 
 class Trip(BaseModel):
@@ -296,6 +298,54 @@ class Dispatch(BaseModel):
     work_time: float
     claims: list[DispatchClaim]
     summary: DispatchSummary | None
+
+
+class EvaluationIn(BaseModel):
+    n: int = Field(ge=1, le=25)
+    set_name: SetName
+    tiny: bool
+
+
+class EvaluationMeasures(BaseModel):
+    decision_accuracy: float
+    accuracy: float
+    cost_of_mistakes: float
+    straight_through: float
+    model_cost_per_claim: float
+    time_per_claim: float
+    run_time: float
+
+
+class Evaluation(BaseModel):
+    evaluation_id: str
+    status: RunStatus
+    set_name: SetName
+    n: int
+    tiny: bool
+    model: str
+    reasoning_effort: str
+    started_at: str
+    finished_at: str | None
+    measures: EvaluationMeasures
+
+
+class EvaluationClaim(BaseModel):
+    claim_id: str
+    original_claim_id: str
+    status: Status
+    handler_decision: DecisionKind
+    handler_payout: float
+    agent_decision: DecisionKind | None
+    agent_payout: float | None
+    agent_reason: str | None
+    cost: float
+    seconds: float
+    right: bool
+    mistake_cost: float
+
+
+class EvaluationDetail(Evaluation):
+    claims: list[EvaluationClaim]
 
 
 class RunClaimsIn(BaseModel):

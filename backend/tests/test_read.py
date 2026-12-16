@@ -1,8 +1,9 @@
+import inspect
 import json
 import sqlite3
 from pathlib import Path
 
-from backend import db
+from backend import db, main, seed
 from backend.main import app
 
 DATA = Path(__file__).parents[2] / "data"
@@ -99,9 +100,21 @@ def test_unknown_ids(client):
 
 
 def test_evals_and_security_stay_out(client):
-    source = Path(db.__file__).read_text()
-    assert "evals" not in source.replace("data/evals is never read", "")
-    assert "security" not in source
+    for source in (Path(db.__file__), Path(seed.__file__)):
+        assert "security" not in source.read_text()
+    for function in (
+        main.claim_record,
+        main.list_claims,
+        main.start_claim,
+        main.record_decision,
+        main.pay_claim,
+        main.sign_off_claim,
+        main.release_claim,
+        main.run_agent,
+    ):
+        text = inspect.getsource(function)
+        assert "eval_decisions" not in text
+        assert "held_out_claims" not in text
     held_out = {
         c["claim_id"]
         for name in ("evals/held_out_claims.json", "security/claims.json")
@@ -110,6 +123,23 @@ def test_evals_and_security_stay_out(client):
     queue = {c["claim_id"] for c in client.get("/api/claims").json()}
     assert held_out
     assert not held_out & queue
+    conn = db.connect()
+    try:
+        stored = {
+            row["claim_id"]
+            for row in conn.execute("SELECT claim_id FROM held_out_claims").fetchall()
+        }
+    finally:
+        conn.close()
+    security_ids = {
+        c["claim_id"] for c in json.loads((DATA / "security/claims.json").read_text())
+    }
+    assert not stored & security_ids
+    eval_ids = {
+        c["claim_id"]
+        for c in json.loads((DATA / "evals/held_out_claims.json").read_text())
+    }
+    assert stored == eval_ids
 
 
 def test_every_operation_is_described_with_no_optional_inputs():

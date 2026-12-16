@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 
 from agent import claim
-from backend import agent_service, db
+from backend import agent_service, db, scoring
 from backend.models import (
     AwaitingPayout,
     Claim,
@@ -21,6 +21,11 @@ from backend.models import (
     DispatchClaim,
     DispatchIn,
     DispatchSummary,
+    Evaluation,
+    EvaluationClaim,
+    EvaluationDetail,
+    EvaluationIn,
+    EvaluationMeasures,
     FinishIn,
     Handler,
     Instructions,
@@ -104,6 +109,8 @@ def claim_record(conn: sqlite3.Connection, claim_id: str) -> Claim:
             | {"handler_name": handler(signoff["handler_id"])["name"]}
             if signoff
             else None,
+            "original_claim_id": row["original_claim_id"],
+            "evaluation_id": row["evaluation_id"],
         }
     )
 
@@ -119,7 +126,8 @@ def list_claims(conn: Conn) -> list[ClaimSummary]:
     """List the claims in the queue with where each one stands."""
     rows = conn.execute(
         "SELECT c.data, c.status, c.attempts, d.decision, d.payout FROM claims c"
-        " LEFT JOIN decisions d USING (claim_id) ORDER BY c.claim_id"
+        " LEFT JOIN decisions d USING (claim_id)"
+        " WHERE c.evaluation_id IS NULL ORDER BY c.claim_id"
     ).fetchall()
     return [
         ClaimSummary.model_validate(
@@ -237,13 +245,59 @@ def run_record(conn: sqlite3.Connection, run_id: str) -> Run:
     )
 
 
+def evaluation_sources(conn: sqlite3.Connection, run: RunIn) -> list[sqlite3.Row]:
+    """Return the claims an evaluation copies from its set."""
+    if run.set_name == "evaluation":
+        return conn.execute(
+            "SELECT c.claim_id, c.policy_id, c.customer_id, c.data FROM claims c"
+            " JOIN eval_decisions ed ON ed.set_name = 'evaluation'"
+            " AND ed.claim_id = c.claim_id"
+            " WHERE c.evaluation_id IS NULL AND (? = 0 OR ed.tiny = 1)"
+            " ORDER BY c.claim_id",
+            (int(run.tiny),),
+        ).fetchall()
+    return conn.execute(
+        "SELECT h.claim_id, h.policy_id, h.customer_id, h.data FROM held_out_claims h"
+        " JOIN eval_decisions ed ON ed.set_name = 'held_out'"
+        " AND ed.claim_id = h.claim_id"
+        " WHERE (? = 0 OR ed.tiny = 1) ORDER BY h.claim_id",
+        (int(run.tiny),),
+    ).fetchall()
+
+
+def make_evaluation_copies(conn: sqlite3.Connection, run_id: str, run: RunIn) -> None:
+    """Create a waiting copy of each selected claim and add it to the run."""
+    suffix = run_id.removeprefix("RUN-")
+    for position, source in enumerate(evaluation_sources(conn, run)):
+        copy_id = f"EVAL-{suffix}-{source['claim_id']}"
+        data = json.loads(source["data"]) | {"claim_id": copy_id}
+        conn.execute(
+            "INSERT INTO claims"
+            " (claim_id, policy_id, customer_id, status, attempts, data,"
+            " original_claim_id, evaluation_id)"
+            " VALUES (?, ?, ?, 'waiting', 0, ?, ?, ?)",
+            (
+                copy_id,
+                source["policy_id"],
+                source["customer_id"],
+                json.dumps(data),
+                source["claim_id"],
+                run_id,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO run_claims (run_id, claim_id, position) VALUES (?, ?, ?)",
+            (run_id, copy_id, position),
+        )
+
+
 @app.post("/api/runs", operation_id="create_run")
 def create_run(run: RunIn, conn: Conn) -> Run:
     """Create a dispatch or evaluation run, with copies for an evaluation."""
     if run.kind == "dispatch" and run.set_name is not None:
         raise HTTPException(422, "A dispatch has no evaluation set.")
-    if run.kind == "evaluation":
-        raise HTTPException(422, "Evaluations are not available yet.")
+    if run.kind == "evaluation" and run.set_name is None:
+        raise HTTPException(422, "An evaluation needs a set.")
     run_id = f"RUN-{uuid.uuid4().hex[:8]}"
     with db.immediate(conn):
         conn.execute(
@@ -260,6 +314,8 @@ def create_run(run: RunIn, conn: Conn) -> Run:
                 run.reasoning_effort,
             ),
         )
+        if run.kind == "evaluation":
+            make_evaluation_copies(conn, run_id, run)
         return run_record(conn, run_id)
 
 
@@ -603,6 +659,122 @@ def get_current_dispatch(conn: Conn) -> Dispatch:
     )
 
 
+def evaluation_run(conn: sqlite3.Connection, evaluation_id: str) -> sqlite3.Row:
+    """Return one evaluation run, or raise 404."""
+    row = find(conn, "runs", "run_id", evaluation_id)
+    if row["kind"] != "evaluation":
+        raise HTTPException(404, f"No evaluation {evaluation_id}")
+    return row
+
+
+def evaluation_rows(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.Row]:
+    """Return each evaluation copy beside its handler decision and usage."""
+    return conn.execute(
+        "SELECT c.claim_id, c.original_claim_id, c.status,"
+        " d.decision AS agent_decision, d.payout AS agent_payout,"
+        " d.reason AS agent_reason,"
+        " ed.decision AS handler_decision, ed.payout AS handler_payout,"
+        " COALESCE((SELECT SUM(cost) FROM model_calls mc"
+        "   WHERE mc.claim_id = c.claim_id AND mc.run_id = ?), 0) AS cost,"
+        " COALESCE((SELECT SUM(seconds) FROM claim_work cw"
+        "   WHERE cw.claim_id = c.claim_id AND cw.run_id = ?), 0) AS seconds"
+        " FROM run_claims rc"
+        " JOIN claims c ON c.claim_id = rc.claim_id"
+        " LEFT JOIN decisions d ON d.claim_id = c.claim_id"
+        " JOIN eval_decisions ed ON ed.set_name = ?"
+        "   AND ed.claim_id = c.original_claim_id"
+        " WHERE rc.run_id = ? ORDER BY rc.position",
+        (run["run_id"], run["run_id"], run["set_name"], run["run_id"]),
+    ).fetchall()
+
+
+def evaluation_claim(row: sqlite3.Row) -> EvaluationClaim:
+    """Build one claim's scoreboard row from its records."""
+    expected = scoring.answer_of(row["handler_decision"], row["handler_payout"])
+    answer = scoring.answer_of(row["agent_decision"], row["agent_payout"])
+    return EvaluationClaim(
+        claim_id=row["claim_id"],
+        original_claim_id=row["original_claim_id"],
+        status=row["status"],
+        handler_decision=row["handler_decision"],
+        handler_payout=row["handler_payout"],
+        agent_decision=row["agent_decision"],
+        agent_payout=row["agent_payout"],
+        agent_reason=row["agent_reason"],
+        cost=float(row["cost"]),
+        seconds=float(row["seconds"]),
+        right=scoring.is_right(answer, expected),
+        mistake_cost=scoring.mistake_cost(answer, expected),
+    )
+
+
+def evaluation_base(run: sqlite3.Row, rows: list[sqlite3.Row]) -> dict[str, Any]:
+    """Build an evaluation's fields and measures from its rows."""
+    measures = scoring.score_rows(
+        [
+            {
+                "agent_decision": row["agent_decision"],
+                "agent_payout": row["agent_payout"],
+                "handler_decision": row["handler_decision"],
+                "handler_payout": row["handler_payout"],
+                "cost": row["cost"],
+                "seconds": row["seconds"],
+            }
+            for row in rows
+        ],
+        elapsed_seconds(run["started_at"], run["finished_at"]),
+    )
+    return {
+        "evaluation_id": run["run_id"],
+        "status": run["status"],
+        "set_name": run["set_name"],
+        "n": run["n"],
+        "tiny": bool(run["tiny"]),
+        "model": run["model"],
+        "reasoning_effort": run["reasoning_effort"],
+        "started_at": run["started_at"],
+        "finished_at": run["finished_at"],
+        "measures": EvaluationMeasures.model_validate(measures),
+    }
+
+
+@app.post("/api/evaluations", operation_id="start_evaluation", status_code=202)
+def start_evaluation(evaluation: EvaluationIn) -> StartedRun:
+    """Ask the agent service to start an evaluation with N claim agents."""
+    return StartedRun.model_validate(
+        agent_service.start_evaluation(
+            evaluation.n, evaluation.set_name, evaluation.tiny
+        )
+    )
+
+
+@app.get("/api/evaluations", operation_id="list_evaluations")
+def list_evaluations(conn: Conn) -> list[Evaluation]:
+    """List evaluations newest first with their measures."""
+    runs = conn.execute(
+        "SELECT run_id FROM runs WHERE kind = 'evaluation' ORDER BY rowid DESC"
+    ).fetchall()
+    return [
+        Evaluation.model_validate(
+            evaluation_base(
+                run := evaluation_run(conn, item["run_id"]),
+                evaluation_rows(conn, run),
+            )
+        )
+        for item in runs
+    ]
+
+
+@app.get("/api/evaluations/{evaluation_id}", operation_id="get_evaluation")
+def get_evaluation(evaluation_id: str, conn: Conn) -> EvaluationDetail:
+    """Get one evaluation with its measures and each claim's score."""
+    run = evaluation_run(conn, evaluation_id)
+    rows = evaluation_rows(conn, run)
+    return EvaluationDetail.model_validate(
+        evaluation_base(run, rows) | {"claims": [evaluation_claim(row) for row in rows]}
+    )
+
+
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
 def sign_off_claim(
     claim_id: str,
@@ -612,6 +784,9 @@ def sign_off_claim(
 ) -> Claim:
     """Sign off a payout over $1,000 as a handler, and send the claim to the agent."""
     with db.immediate(conn):
+        row = find(conn, "claims", "claim_id", claim_id)
+        if row["evaluation_id"] is not None:
+            raise HTTPException(409, f"Claim {claim_id} is an evaluation copy.")
         require_status(conn, claim_id, "awaiting_signoff")
         if not handler(signoff.handler_id)["can_approve_over_limit"]:
             raise HTTPException(403, f"Handler {signoff.handler_id} cannot sign off")
@@ -628,6 +803,9 @@ def sign_off_claim(
 @app.post("/api/claims/{claim_id}/run", operation_id="run_agent", status_code=202)
 def run_agent(claim_id: str, tasks: BackgroundTasks, conn: Conn) -> dict[str, str]:
     """Start the UnderCover Agent on a waiting claim."""
+    row = find(conn, "claims", "claim_id", claim_id)
+    if row["evaluation_id"] is not None:
+        raise HTTPException(409, f"Claim {claim_id} is an evaluation copy.")
     started = start_claim(claim_id, conn)
     thread_id = started.thread_id
     if thread_id is None:

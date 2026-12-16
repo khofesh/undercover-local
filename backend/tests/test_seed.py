@@ -20,9 +20,8 @@ def raw_counts() -> dict[str, int]:
         conn.close()
 
 
-def test_seed_empties_every_table_and_loads_the_queue_again(client):
-    start = client.post("/api/claims/CLM-1001/start").json()
-    assert start["status"] == "in_progress"
+def mutate_queue(client):
+    assert client.post("/api/claims/CLM-1001/start").json()["status"] == "in_progress"
     client.post(
         "/api/claims/CLM-1001/steps", json={"kind": "message", "text": "Thinking."}
     )
@@ -49,20 +48,26 @@ def test_seed_empties_every_table_and_loads_the_queue_again(client):
         },
     )
     client.post("/api/claims/CLM-1001/work", json={"run_id": "RUN-1", "seconds": 1.5})
-    run = client.post(
-        "/api/runs",
-        json={
-            "kind": "dispatch",
-            "n": 2,
-            "set_name": None,
-            "tiny": False,
-            "model": "openai/gpt-6-luna",
-            "reasoning_effort": "low",
-        },
-    ).json()
+
+
+def create_run(client, **overrides):
+    body = {
+        "kind": "dispatch",
+        "n": 2,
+        "set_name": None,
+        "tiny": False,
+        "model": "openai/gpt-6-luna",
+        "reasoning_effort": "low",
+        **overrides,
+    }
+    return client.post("/api/runs", json=body).json()
+
+
+def test_seed_empties_queue_tables_and_loads_the_queue_again(client):
+    mutate_queue(client)
+    run = create_run(client)
     client.put(f"/api/runs/{run['run_id']}/claims", json={"claim_ids": ["CLM-1001"]})
     client.post("/api/claims/CLM-1002/start")
-
     before = raw_counts()
     assert before["decisions"] == 1
     assert before["payments"] == 1
@@ -89,7 +94,6 @@ def test_seed_empties_every_table_and_loads_the_queue_again(client):
         "claim_work",
     ):
         assert after[table] == 0
-
     conn = db.connect()
     try:
         assert (
@@ -100,22 +104,29 @@ def test_seed_empties_every_table_and_loads_the_queue_again(client):
         )
     finally:
         conn.close()
-
     claims = client.get("/api/claims").json()
     assert len(claims) == 25
     assert {c["status"] for c in claims} == {"waiting"}
     assert all(c["attempts"] == 0 for c in claims)
     assert all(c["decision"] is None for c in claims)
-    for claim_id in ("CLM-1001", "CLM-1002"):
-        record = client.get(f"/api/claims/{claim_id}").json()
-        assert record["steps"] == []
-        assert record["decision"] is None
-        assert record["payment"] is None
-        assert record["signoff"] is None
-
     seed.run()
-    again = raw_counts()
-    assert again == after
+    assert raw_counts() == after
+
+
+def test_seed_clears_evaluation_copies_and_reseeds_the_answer_key(client):
+    evaluation = create_run(
+        client, kind="evaluation", n=1, set_name="evaluation", tiny=True
+    )
+    assert len(evaluation["claim_ids"]) == 5
+    assert raw_counts()["claims"] == 30
+    seed.run()
+    after = raw_counts()
+    assert after["claims"] == 25
+    assert after["held_out_claims"] == 25
+    assert after["eval_decisions"] == 50
+    assert after["runs"] == 0
+    assert after["run_claims"] == 0
+    assert client.get("/api/claims/CLM-1001").json()["steps"] == []
 
 
 def test_seed_while_another_connection_is_open(client):
@@ -171,9 +182,8 @@ def test_two_connections_can_write_short_transactions(client):
     assert len(saved) == 16
 
 
-def test_seed_reads_only_the_queue_data_not_evals_or_security():
+def test_seed_reads_only_queue_data_and_answer_key_tables_not_security():
     source = Path(seed.__file__).read_text()
-    assert "evals" not in source
     assert "security" not in source
     expected = {c["claim_id"] for c in json.loads((DATA / "claims.json").read_text())}
     seed.run()

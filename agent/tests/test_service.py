@@ -5,7 +5,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 
 from agent import claim, dispatcher, main, service
 from backend import db
@@ -38,6 +39,17 @@ def tool_call(name, **args):
 
 def stub(*replies):
     return StubModel(messages=iter(replies))
+
+
+class RespondingModel(GenericFakeChatModel):
+    responder: Any = None
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, *args, **kwargs):
+        reply = self.responder(messages)
+        return ChatResult(generations=[ChatGeneration(message=reply)])
 
 
 @pytest.fixture(autouse=True)
@@ -349,6 +361,157 @@ def test_dispatch_start_marks_the_run_stopped_when_the_dispatcher_fails(
     run_id = response.json()["run_id"]
     assert query_run(run_id)["status"] == "stopped"
     assert service._active_run["run_id"] is None
+
+
+def test_evaluation_start_creates_copies_and_finishes_its_run(client, monkeypatch):
+    monkeypatch.delenv("MODEL_NAME", raising=False)
+    seen: list[tuple[str, int, list[str] | None]] = []
+
+    def fake(run_id, n, claim_ids=None):
+        seen.append((run_id, n, claim_ids))
+
+    monkeypatch.setattr(dispatcher, "run", fake)
+    monkeypatch.setattr(service, "recover_with_retry", lambda: None)
+    with TestClient(service.app) as service_client:
+        response = service_client.post(
+            "/evaluations",
+            json={"n": 4, "set_name": "held_out", "tiny": True},
+        )
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+    assert len(seen) == 1
+    assert seen[0][0] == run_id
+    assert seen[0][1] == 4
+    claim_ids = seen[0][2]
+    assert claim_ids is not None
+    assert len(claim_ids) == 5
+    assert all(copy_id.startswith("EVAL-") for copy_id in claim_ids)
+    run = query_run(run_id)
+    assert run["kind"] == "evaluation"
+    assert run["n"] == 4
+    assert run["set_name"] == "held_out"
+    assert run["tiny"] == 1
+    assert run["model"] == "openai/gpt-6-luna"
+    assert run["reasoning_effort"] == "low"
+    assert run["status"] == "finished"
+    saved = [row["claim_id"] for row in query_claims(run_id)]
+    assert saved == claim_ids
+    assert service._active_run["run_id"] is None
+
+
+def query_claims(run_id):
+    conn = db.connect()
+    try:
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT claim_id FROM run_claims WHERE run_id = ? ORDER BY position",
+                (run_id,),
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def test_evaluation_start_refuses_while_dispatch_is_active(client, monkeypatch):
+    monkeypatch.setattr(service, "recover_with_retry", lambda: None)
+    service._active_run["run_id"] = "RUN-active"
+    try:
+        with TestClient(service.app) as service_client:
+            response = service_client.post(
+                "/evaluations",
+                json={"n": 2, "set_name": "evaluation", "tiny": True},
+            )
+    finally:
+        service._active_run["run_id"] = None
+    assert response.status_code == 409
+    assert response.json()["detail"] == "A dispatch or evaluation is already running."
+
+
+def test_evaluation_left_running_is_marked_stopped_when_service_starts(client):
+    run = main.call(
+        "POST",
+        "/api/runs",
+        {
+            "kind": "evaluation",
+            "n": 2,
+            "set_name": "evaluation",
+            "tiny": True,
+            "model": "openai/gpt-6-luna",
+            "reasoning_effort": "low",
+        },
+    )
+    assert run["status"] == "running"
+    with TestClient(service.app):
+        for _ in range(100):
+            current = query_run(run["run_id"])
+            if current["status"] == "stopped":
+                break
+            time.sleep(0.02)
+    stopped = query_run(run["run_id"])
+    assert stopped["status"] == "stopped"
+    assert stopped["finished_at"]
+
+
+def test_service_runs_an_evaluation_without_asking_for_scores(client, monkeypatch):
+    recorded: list[tuple[str, str]] = []
+    original = main.backend
+
+    class RecordingClient:
+        def __init__(self):
+            self.client = original()
+
+        def __enter__(self):
+            self.client.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.client.__exit__(*args)
+
+        def request(self, method, path, json=None):
+            recorded.append((method, path))
+            return self.client.request(method, path, json=json)
+
+    def responder(messages: list[BaseMessage]):
+        claim_id = next(
+            str(message.content).split()[-1].rstrip(".")
+            for message in messages
+            if isinstance(message, HumanMessage)
+        )
+        if not any(isinstance(message, AIMessage) for message in messages):
+            return tool_call(
+                "record_decision",
+                claim_id=claim_id,
+                decision="decline",
+                payout=0,
+                reason="Excluded.",
+                policy_section="Section 4, General Exclusions",
+            )
+        return AIMessage(content="Decided: decline.")
+
+    monkeypatch.setattr(
+        main,
+        "model",
+        lambda: RespondingModel(messages=iter([]), responder=responder),
+    )
+    monkeypatch.setattr(main, "backend", RecordingClient)
+    monkeypatch.setattr(service, "recover_with_retry", lambda: None)
+    with TestClient(service.app) as service_client:
+        response = service_client.post(
+            "/evaluations",
+            json={"n": 5, "set_name": "evaluation", "tiny": True},
+        )
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+    service_paths = list(recorded)
+    recorded.clear()
+    evaluation = main.call("GET", f"/api/evaluations/{run_id}")
+    assert evaluation["status"] == "finished"
+    assert len(evaluation["claims"]) == 5
+    assert all(row["agent_decision"] == "decline" for row in evaluation["claims"])
+    assert service_paths
+    assert not any(path.startswith("/api/evaluations") for _, path in service_paths)
+    assert not any("held_out" in path for _, path in service_paths)
 
 
 def test_health(monkeypatch):

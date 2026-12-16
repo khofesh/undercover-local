@@ -11,6 +11,8 @@ TABLES = (
     "decisions",
     "steps",
     "runs",
+    "held_out_claims",
+    "eval_decisions",
     "claims",
     "policies",
     "customers",

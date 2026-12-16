@@ -4,7 +4,7 @@ import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -22,6 +22,12 @@ _run_guard = threading.Lock()
 
 class DispatchIn(BaseModel):
     n: int = Field(ge=1, le=25)
+
+
+class EvaluationIn(BaseModel):
+    n: int = Field(ge=1, le=25)
+    set_name: Literal["evaluation", "held_out"]
+    tiny: bool
 
 
 def lock_for(claim_id: str) -> threading.Lock:
@@ -69,26 +75,45 @@ def recover_with_retry() -> None:
             resume_now(record["claim_id"])
 
 
-def create_dispatch_run(n: int) -> str:
-    """Create a dispatch through the backend while holding the run lock."""
+def create_active_run(body: dict[str, Any]) -> dict[str, Any]:
+    """Create a run through the backend while holding the run lock."""
     with _run_guard:
         if _active_run["run_id"] is not None:
             raise HTTPException(409, "A dispatch or evaluation is already running.")
-        model, effort = main.model_settings()
-        created = main.call(
-            "POST",
-            "/api/runs",
-            {
-                "kind": "dispatch",
-                "n": n,
-                "set_name": None,
-                "tiny": False,
-                "model": model,
-                "reasoning_effort": effort,
-            },
-        )
+        created = main.call("POST", "/api/runs", body)
         _active_run["run_id"] = created["run_id"]
-        return str(created["run_id"])
+        return dict(created)
+
+
+def create_dispatch_run(n: int) -> str:
+    """Create a dispatch through the backend while holding the run lock."""
+    model, effort = main.model_settings()
+    created = create_active_run(
+        {
+            "kind": "dispatch",
+            "n": n,
+            "set_name": None,
+            "tiny": False,
+            "model": model,
+            "reasoning_effort": effort,
+        }
+    )
+    return str(created["run_id"])
+
+
+def create_evaluation_run(request: EvaluationIn) -> dict[str, Any]:
+    """Create an evaluation through the backend while holding the run lock."""
+    model, effort = main.model_settings()
+    return create_active_run(
+        {
+            "kind": "evaluation",
+            "n": request.n,
+            "set_name": request.set_name,
+            "tiny": request.tiny,
+            "model": model,
+            "reasoning_effort": effort,
+        }
+    )
 
 
 def finish_active(run_id: str, status: str) -> None:
@@ -102,11 +127,18 @@ def finish_active(run_id: str, status: str) -> None:
         tracing.flush()
 
 
-def run_dispatch(run_id: str, n: int) -> None:
-    """Run the dispatcher for a dispatch and finish its run."""
+def run_active(
+    run_id: str,
+    n: int,
+    claim_ids: list[str] | None = None,
+) -> None:
+    """Run the dispatcher for a run and finish it."""
     status = "finished"
     try:
-        dispatcher.run(run_id, n)
+        if claim_ids is None:
+            dispatcher.run(run_id, n)
+        else:
+            dispatcher.run(run_id, n, claim_ids)
     except Exception:
         status = "stopped"
     finish_active(run_id, status)
@@ -132,7 +164,17 @@ def health() -> dict[str, str]:
 def start_dispatch(request: DispatchIn, tasks: BackgroundTasks) -> dict[str, str]:
     """Create a dispatch and start its dispatcher in the background."""
     run_id = create_dispatch_run(request.n)
-    tasks.add_task(run_dispatch, run_id, request.n)
+    tasks.add_task(run_active, run_id, request.n)
+    return {"run_id": run_id}
+
+
+@app.post("/evaluations", operation_id="start_evaluation", status_code=202)
+def start_evaluation(request: EvaluationIn, tasks: BackgroundTasks) -> dict[str, str]:
+    """Create an evaluation and start its dispatcher in the background."""
+    created = create_evaluation_run(request)
+    run_id = str(created["run_id"])
+    claim_ids = [str(claim_id) for claim_id in created["claim_ids"]]
+    tasks.add_task(run_active, run_id, request.n, claim_ids)
     return {"run_id": run_id}
 
 

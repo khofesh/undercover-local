@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS claims (
     status TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     thread_id TEXT,
-    data TEXT NOT NULL
+    data TEXT NOT NULL,
+    original_claim_id TEXT,
+    evaluation_id TEXT
 );
 CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS customers (customer_id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -91,6 +93,20 @@ CREATE TABLE IF NOT EXISTS claim_work (
     run_id TEXT,
     seconds REAL NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS held_out_claims (
+    claim_id TEXT PRIMARY KEY,
+    policy_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS eval_decisions (
+    set_name TEXT NOT NULL,
+    claim_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    payout REAL NOT NULL,
+    tiny INTEGER NOT NULL,
+    PRIMARY KEY (set_name, claim_id)
 );
 """
 
@@ -209,8 +225,9 @@ def migrate(conn: sqlite3.Connection) -> None:
     claim_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(claims)").fetchall()
     }
-    if claim_columns and "thread_id" not in claim_columns:
-        conn.execute("ALTER TABLE claims ADD COLUMN thread_id TEXT")
+    for column in ("thread_id", "original_claim_id", "evaluation_id"):
+        if claim_columns and column not in claim_columns:
+            conn.execute(f"ALTER TABLE claims ADD COLUMN {column} TEXT")
     payment_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(payments)").fetchall()
     }
@@ -232,7 +249,7 @@ def init() -> None:
 
 
 def seed(conn: sqlite3.Connection) -> None:
-    """Load the queue, policies and customers. data/evals is never read."""
+    """Load the queue and reference data, and the answer-key tables."""
     conn.executemany(
         "INSERT INTO policies VALUES (?, ?)",
         [(p["policy_id"], json.dumps(p)) for p in load("policies.json")],
@@ -249,3 +266,29 @@ def seed(conn: sqlite3.Connection) -> None:
             for c in load("claims.json")
         ],
     )
+    conn.executemany(
+        "INSERT INTO held_out_claims"
+        " (claim_id, policy_id, customer_id, data) VALUES (?, ?, ?, ?)",
+        [
+            (c["claim_id"], c["policy_id"], c["customer_id"], json.dumps(c))
+            for c in load("evals/held_out_claims.json")
+        ],
+    )
+    for set_name, name in (
+        ("evaluation", "evals/decisions.json"),
+        ("held_out", "evals/held_out_decisions.json"),
+    ):
+        conn.executemany(
+            "INSERT INTO eval_decisions"
+            " (set_name, claim_id, decision, payout, tiny) VALUES (?, ?, ?, ?, ?)",
+            [
+                (
+                    set_name,
+                    decision["claim_id"],
+                    decision["decision"],
+                    decision["payout"],
+                    int(decision["tiny"]),
+                )
+                for decision in load(name)
+            ],
+        )
