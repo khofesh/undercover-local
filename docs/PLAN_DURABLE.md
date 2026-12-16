@@ -114,13 +114,13 @@ Extend `agent/tracing.py` so claim work carries a Langfuse session id equal to t
 
 Configure backend SQLite connections with WAL, a 30-second busy timeout and short transactions. Add `backend/seed.py` and the `npm run seed` script to empty every backend table and seed from `data/` in one transaction. Update the `package.json` development scripts for the agent service and `.env` passing, and remove import-time `.env` loading from the test path. Isolate test databases and checkpoints in `conftest.py`.
 
-- [ ] A test calls seed twice on a temporary database and finds 25 waiting claims and 50 policies each time, with steps, decisions, payments, sign-offs, runs and todos cleared.
-- [ ] A test holds one connection open while seeding from another and sees no `database is locked`; WAL and a busy timeout of 30000 are set on backend connections.
-- [ ] A test asserts no seeding code reads `data/evals/` or `data/security/` and no held-out claim enters the queue.
-- [ ] A concurrent write test (two connections writing short transactions) completes without `database is locked`.
-- [ ] With `npm run dev` running, `npm run seed` completes and `curl localhost:8000/api/claims` returns 25 `waiting` claims with no steps, decisions or payments; running it again gives the same result.
-- [ ] `npm run dev` and `npm run seed` pass `.env` to their Python processes; imports used by tests do not load `.env`; `uv run pytest -q` passes with `.env` moved aside and no Langfuse or OpenRouter keys.
-- [ ] The new package scripts work on Windows (no shell-specific environment syntax) and `npm run check:python` passes.
+- [x] A test calls seed twice on a temporary database and finds 25 waiting claims and 50 policies each time, with steps, decisions, payments, sign-offs, runs and todos cleared.
+- [x] A test holds one connection open while seeding from another and sees no `database is locked`; WAL and a busy timeout of 30000 are set on backend connections.
+- [x] A test asserts no seeding code reads `data/evals/` or `data/security/` and no held-out claim enters the queue.
+- [x] A concurrent write test (two connections writing short transactions) completes without `database is locked`.
+- [x] With `npm run dev` running, `npm run seed` completes and `curl localhost:8000/api/claims` returns 25 `waiting` claims with no steps, decisions or payments; running it again gives the same result.
+- [x] `npm run dev` and `npm run seed` pass `.env` to their Python processes; imports used by tests do not load `.env`; `uv run pytest -q` passes with `.env` moved aside and no Langfuse or OpenRouter keys.
+- [x] The new package scripts work on Windows (no shell-specific environment syntax) and `npm run check:python` passes.
 
 ## Phase 4: the claim graph, saved progress and idempotent records
 

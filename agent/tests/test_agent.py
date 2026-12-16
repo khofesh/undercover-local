@@ -273,6 +273,10 @@ def test_agent_never_reads_data():
         assert "evals" not in source.read_text()
 
 
+def test_agent_main_does_not_load_dotenv_on_import():
+    assert "load_dotenv" not in Path(main.__file__).read_text()
+
+
 def test_model_name(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.delenv("MODEL_NAME", raising=False)

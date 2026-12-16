@@ -1,0 +1,32 @@
+"""Empty the backend database and load the queue, policies and customers again."""
+
+from backend import db
+
+TABLES = (
+    "todos",
+    "signoffs",
+    "payments",
+    "decisions",
+    "steps",
+    "runs",
+    "claims",
+    "policies",
+    "customers",
+)
+
+
+def run() -> None:
+    """Reset every table and seed from data/ in one transaction."""
+    conn = db.connect()
+    try:
+        conn.executescript(db.SCHEMA)
+        with db.immediate(conn):
+            for table in TABLES:
+                conn.execute(f"DELETE FROM {table}")  # noqa: S608
+            db.seed(conn)
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    run()

@@ -51,4 +51,7 @@ def work(argv: list[str] | None) -> None:
 
 
 if __name__ == "__main__":
+    from dotenv import load_dotenv
+
+    load_dotenv(override=True)
     main()
