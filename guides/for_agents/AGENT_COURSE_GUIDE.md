@@ -24,7 +24,7 @@ What runs through the course, and where to find what each day covers, so you can
   - From Week 3 Day 4: the pause returns, with Sign off (the app pays) or Send back with a note (the agent decides again).
 - **Who can sign off:** all three handlers until Week 2 Day 5's build. From `week2day5-end`, only Dana can sign off over the limit, run improvement rounds or change settings.
 - **The model in Ed's build:** GPT-6 Luna at `low` reasoning on Week 1 Day 3, DeepSeek V4.1 Flash at `low` from Week 1 Day 5 to Week 2 Day 3, and Luna at `low` from Week 2 Day 4. From Week 2 Day 5 the configuration starts on Luna at `none` and the improver can change it. `MODEL_NAME` in `.env` overrides the model, for example with `openrouter/free`.
-- **Running the queue again:** a decided claim is final, so a rerun needs a reseed. That's `uv run -m backend.seed` until Week 2 Day 3, then `npm run seed`, which resets the queue in Supabase, along with the scoreboard and the configuration versions once they exist.
+- **Running the queue again:** a decided claim is final, so a rerun needs a reseed. That's `uv run -m backend.seed` until Week 2 Day 3, then `npm run seed`, which resets the queue, along with the scoreboard and the configuration versions once they exist.
 - **ADLC has two meanings,** numbered on the slides. The first is building agents with code, the agent development lifecycle: most of the course, and Week 3 Day 1. The second is building code with agents, which is Week 1 Day 3.
 - **The agents:** keep yourself, the student's coding agent, apart from the product's agents: the UnderCover Agent that decides claims (the claim agent), the improver (Week 2 Day 5) and the UnderCover Copilot (Week 3 Day 5).
 
