@@ -43,15 +43,24 @@ The product is built from Week 1 Day 3 onwards. On the build in your working tre
    OPENROUTER_API_KEY=your-key-here
    ```
 
-3. Start the backend, the agent service and the dashboard:
+3. Optional: load a fresh queue before starting (also works later while `npm run dev` is running):
+
+   ```bash
+   npm run seed
+   ```
+
+4. Start the backend, the agent service and the dashboard:
 
    ```bash
    npm run dev
    ```
 
-   Open http://localhost:5173. The backend runs at http://localhost:8000 and the agent service at http://127.0.0.1:8002.
+   This runs:
+   - backend: http://localhost:8000
+   - agent service: http://127.0.0.1:8002
+   - dashboard: http://localhost:5173
 
-4. In a second terminal, with the backend still running, run the agent:
+5. In a second terminal, with `npm run dev` still running, run the agent:
 
    ```bash
    uv run -m agent --limit 5     # a run capped at five claims
@@ -59,7 +68,11 @@ The product is built from Week 1 Day 3 onwards. On the build in your working tre
    uv run -m agent CLM-1001      # one claim
    ```
 
-The backend database is `undercover.db` and the agent's saved progress is `checkpoints.db`, both at the repo root; `UNDERCOVER_DB` and `UNDERCOVER_CHECKPOINTS` override their paths. The backend is seeded on first start. To reload the queue from `data/` while everything is running, run `npm run seed`. To start from nothing, stop `npm run dev`, delete both database files, and start it again.
+6. To sign off a payout over $1,000, open the claim in the dashboard (http://localhost:5173), choose a handler next to "Waiting for sign-off" and click **Sign off**. The claim shows as in progress while the agent service pays it, then shows the paid amount, handler and sign-off time.
+
+Optional Langfuse tracing keys go in `.env` too: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`.
+
+The backend database is `undercover.db` and the agent's saved progress is `checkpoints.db`, both at the repo root; `UNDERCOVER_DB` and `UNDERCOVER_CHECKPOINTS` override their paths, and `UNDERCOVER_AGENT` overrides the agent service address. The backend is seeded on first start. To reload the queue, policies and customers from `data/`, run `npm run seed`. To start from nothing, stop `npm run dev`, delete both database files, and start it again. Use `MODEL_NAME` in `.env` to pick another model, such as `openrouter/free`.
 
 Run every check with:
 
