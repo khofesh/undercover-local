@@ -19,6 +19,8 @@ from backend.models import (
     DecisionIn,
     Handler,
     Instructions,
+    ModelCall,
+    ModelCallIn,
     PaymentIn,
     PayoutIn,
     PayoutResult,
@@ -34,6 +36,8 @@ from backend.models import (
     Text,
     Todo,
     TodosIn,
+    WorkTime,
+    WorkTimeIn,
 )
 from backend.payout import work_out_payout
 
@@ -327,6 +331,46 @@ def release_claim(claim_id: str, release: ReleaseIn, conn: Conn) -> Claim:
         else:
             set_status(conn, claim_id, "waiting")
         return claim_record(conn, claim_id)
+
+
+@app.post("/api/claims/{claim_id}/model-calls", operation_id="record_model_call")
+def record_model_call(claim_id: str, call: ModelCallIn, conn: Conn) -> ModelCall:
+    """Record one model call's tokens and cost on a claim."""
+    with db.immediate(conn):
+        find(conn, "claims", "claim_id", claim_id)
+        cursor = conn.execute(
+            "INSERT INTO model_calls"
+            " (claim_id, run_id, model, prompt_tokens, completion_tokens,"
+            " total_tokens, cost) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                claim_id,
+                call.run_id,
+                call.model,
+                call.prompt_tokens,
+                call.completion_tokens,
+                call.total_tokens,
+                call.cost,
+            ),
+        )
+        row = conn.execute(
+            "SELECT * FROM model_calls WHERE rowid = ?", (cursor.lastrowid,)
+        ).fetchone()
+        return ModelCall.model_validate(dict(row))
+
+
+@app.post("/api/claims/{claim_id}/work", operation_id="record_work_time")
+def record_work_time(claim_id: str, work: WorkTimeIn, conn: Conn) -> WorkTime:
+    """Record the working seconds the agent spent on a claim."""
+    with db.immediate(conn):
+        find(conn, "claims", "claim_id", claim_id)
+        cursor = conn.execute(
+            "INSERT INTO claim_work (claim_id, run_id, seconds) VALUES (?, ?, ?)",
+            (claim_id, work.run_id, work.seconds),
+        )
+        row = conn.execute(
+            "SELECT * FROM claim_work WHERE rowid = ?", (cursor.lastrowid,)
+        ).fetchone()
+        return WorkTime.model_validate(dict(row))
 
 
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")

@@ -250,3 +250,27 @@ class TodosIn(BaseModel):
 
 class SummaryIn(BaseModel):
     summary: str
+
+
+class ModelCallIn(BaseModel):
+    run_id: str | None
+    model: str
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+    total_tokens: int = Field(ge=0)
+    cost: float = Field(ge=0)
+
+
+class ModelCall(ModelCallIn):
+    claim_id: str
+    created_at: str
+
+
+class WorkTimeIn(BaseModel):
+    run_id: str | None
+    seconds: float = Field(ge=0)
+
+
+class WorkTime(WorkTimeIn):
+    claim_id: str
+    created_at: str

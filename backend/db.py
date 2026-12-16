@@ -72,6 +72,22 @@ CREATE TABLE IF NOT EXISTS todos (
     task TEXT NOT NULL,
     status TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_calls (
+    claim_id TEXT NOT NULL REFERENCES claims,
+    run_id TEXT,
+    model TEXT NOT NULL,
+    prompt_tokens INTEGER NOT NULL,
+    completion_tokens INTEGER NOT NULL,
+    total_tokens INTEGER NOT NULL,
+    cost REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS claim_work (
+    claim_id TEXT NOT NULL REFERENCES claims,
+    run_id TEXT,
+    seconds REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 

@@ -82,10 +82,10 @@ The service has `GET /health`, `POST /dispatches` (body `{n}`), `POST /evaluatio
 Change the default model and add the backend usage records and the claim agent's recording hooks.
 
 - [ ] `agent/main.py` defaults to `openai/gpt-6-luna` with low reasoning effort; `MODEL_NAME` still overrides it and sets no reasoning effort. A test checks the default name and `low`, an override name and `none`, and a run records `none` for the reasoning effort when overridden.
-- [ ] Add the `model_calls` and `claim_work` tables and the `record_model_call` and `record_work_time` operations with tests for validation, nullable `run_id`, and stored tokens/cost/seconds.
-- [ ] The claim graph's model node records every reply's prompt tokens, completion tokens, total tokens and OpenRouter `usage.cost` through `record_model_call`, with the run id from state (null for a single claim). A stub-model test checks the exact tokens and cost stored for each call and that a claim worked alone records a null run id.
-- [ ] The harness records the working seconds around each claim graph invocation (start, resume and failures, in a `finally`) with the current run id. A test with a paused approval over the limit shows the run's recorded work time leaves out the wait between the pause and the sign-off, and records the resumed work after sign-off with no run; a failed attempt's seconds are recorded with its run.
-- [ ] `npm run check:python` passes.
+- [x] Add the `model_calls` and `claim_work` tables and the `record_model_call` and `record_work_time` operations with tests for validation, nullable `run_id`, and stored tokens/cost/seconds.
+- [x] The claim graph's model node records every reply's prompt tokens, completion tokens, total tokens and OpenRouter `usage.cost` through `record_model_call`, with the run id from state (null for a single claim). A stub-model test checks the exact tokens and cost stored for each call and that a claim worked alone records a null run id.
+- [x] The harness records the working seconds around each claim graph invocation (start, resume and failures, in a `finally`) with the current run id. A test with a paused approval over the limit shows the run's recorded work time leaves out the wait between the pause and the sign-off, and records the resumed work after sign-off with no run; a failed attempt's seconds are recorded with its run.
+- [x] `npm run check:python` passes.
 
 ## Phase 2: The dispatcher in place of the queue agent
 

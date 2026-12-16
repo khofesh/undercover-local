@@ -11,7 +11,7 @@ from pydantic import SecretStr
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+DEFAULT_MODEL = "openai/gpt-6-luna"
 MODEL_TIMEOUT = 120
 STEP_LENGTH = 400
 
@@ -38,14 +38,20 @@ def call(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
     return response.json()
 
 
-def model() -> ChatOpenAI:
-    """Return the model in MODEL_NAME, or DeepSeek V4.1 Flash by default."""
+def model_settings() -> tuple[str, str]:
+    """Return the configured model name and reasoning effort."""
     name = os.getenv("MODEL_NAME")
+    return name or DEFAULT_MODEL, "none" if name else "low"
+
+
+def model() -> ChatOpenAI:
+    """Return the configured model, with low reasoning effort by default."""
+    name, effort = model_settings()
     return ChatOpenAI(
-        model=name or DEFAULT_MODEL,
+        model=name,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if name else "low",
+        reasoning_effort=None if effort == "none" else effort,
         timeout=MODEL_TIMEOUT,
     )
 

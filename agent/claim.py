@@ -1,6 +1,9 @@
 """The claim agent: a LangGraph graph that works one claim and saves its progress."""
 
 import json
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Any, Literal, TypedDict, cast
 
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
@@ -168,6 +171,7 @@ class ClaimState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     claim_id: str
     model_calls: int
+    run_id: str | None
 
 
 def release(claim_id: str, reason: str) -> dict[str, Any]:
@@ -214,7 +218,18 @@ def invoke_with_retry(model: Any, messages: list[Any], instructions: str) -> AIM
     raise error
 
 
-def make_agent(instructions: str, model: Any):
+def usage_of(reply: AIMessage) -> dict[str, int | float]:
+    """Read a reply's token counts and cost from OpenRouter's usage."""
+    usage = reply.response_metadata.get("token_usage") or {}
+    return {
+        "prompt_tokens": int(usage.get("prompt_tokens", 0)),
+        "completion_tokens": int(usage.get("completion_tokens", 0)),
+        "total_tokens": int(usage.get("total_tokens", 0)),
+        "cost": float(usage.get("cost", 0)),
+    }
+
+
+def make_agent(instructions: str, model: Any, model_name: str):
     """Build the model node, bound to the claim agent's tools."""
 
     def agent(state: ClaimState) -> dict[str, Any]:
@@ -222,6 +237,15 @@ def make_agent(instructions: str, model: Any):
         if calls >= MODEL_CALL_LIMIT:
             raise ModelCallLimitExceededError(calls, calls, None, MODEL_CALL_LIMIT)
         reply = invoke_with_retry(model, state["messages"], instructions)
+        main.call(
+            "POST",
+            f"/api/claims/{state['claim_id']}/model-calls",
+            {
+                "run_id": state.get("run_id"),
+                "model": model_name,
+                **usage_of(reply),
+            },
+        )
         record_message(reply, state["claim_id"])
         return {"messages": [reply], "model_calls": calls + 1}
 
@@ -317,8 +341,9 @@ def build_graph(
 ) -> Any:
     """Build the claim graph with the checkpointer attached."""
     model = llm.bind_tools(TOOLS)
+    model_name = getattr(llm, "model_name", None) or main.model_settings()[0]
     builder = StateGraph(ClaimState)
-    builder.add_node("agent", make_agent(instructions, model))
+    builder.add_node("agent", make_agent(instructions, model, model_name))
     builder.add_node("tools", tools_node)
     builder.add_node("check", check)
     builder.add_node("approval", approval)
@@ -360,6 +385,20 @@ def metadata_of(claim_id: str, thread_id: str, run_id: str | None) -> dict[str, 
     return metadata
 
 
+@contextmanager
+def timed(claim_id: str, run_id: str | None) -> Iterator[None]:
+    """Record the working seconds of one claim graph invocation."""
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        main.call(
+            "POST",
+            f"/api/claims/{claim_id}/work",
+            {"run_id": run_id, "seconds": round(time.monotonic() - started, 6)},
+        )
+
+
 def work(
     claim_id: str,
     thread_id: str,
@@ -369,15 +408,17 @@ def work(
 ) -> str:
     """Work a started claim on its thread, returning the agent's last reply."""
     graph = graph_for(llm, checkpointer)
-    result = graph.invoke(
-        {
-            "messages": [HumanMessage(content=f"Decide claim {claim_id}.")],
-            "claim_id": claim_id,
-            "model_calls": 0,
-        },
-        tracing.config(thread_id, "claim-graph"),
-        durability="sync",
-    )
+    with timed(claim_id, run_id):
+        result = graph.invoke(
+            {
+                "messages": [HumanMessage(content=f"Decide claim {claim_id}.")],
+                "claim_id": claim_id,
+                "model_calls": 0,
+                "run_id": run_id,
+            },
+            tracing.config(thread_id, "claim-graph"),
+            durability="sync",
+        )
     return reply_of(result["messages"])
 
 
@@ -418,6 +459,46 @@ def run(
     return run_started(claim_id, started["thread_id"], llm, run_id, checkpointer)
 
 
+def timed_invoke(
+    graph: Any,
+    value: Any,
+    config: Any,
+    claim_id: str,
+    run_id: str | None,
+) -> Any:
+    """Invoke the claim graph once, recording its working time."""
+    with timed(claim_id, run_id):
+        return graph.invoke(value, config, durability="sync")
+
+
+def resume_steps(
+    graph: Any,
+    config: Any,
+    claim_id: str,
+    current: dict[str, Any],
+    run_id: str | None,
+) -> tuple[Any, bool]:
+    """Run the saved steps after an interrupt or stop, and say if it still waits."""
+    result: Any = None
+    for _ in range(3):
+        state = graph.get_state(config)
+        if state.interrupts:
+            if not current.get("signoff"):
+                return None, True
+            value: Any = Command(resume=current["signoff"])
+        elif state.next:
+            value = None
+        else:
+            break
+        result = timed_invoke(graph, value, config, claim_id, run_id)
+        if not graph.get_state(config).interrupts:
+            break
+        current = main.call("GET", f"/api/claims/{claim_id}")
+        if not current.get("signoff"):
+            break
+    return result, False
+
+
 def resume(
     claim_id: str,
     llm: BaseChatModel | None = None,
@@ -437,25 +518,15 @@ def resume(
     ) as observation:
         graph = graph_for(llm, checkpointer)
         config = tracing.config(thread_id, "claim-graph")
-        result: Any = None
-        for _ in range(3):
-            state = graph.get_state(config)
+        state = graph.get_state(config)
+        if state.values.get("run_id") != run_id:
             if state.interrupts:
-                if not current.get("signoff"):
-                    return ""
-                result = graph.invoke(
-                    Command(resume=current["signoff"]), config, durability="sync"
-                )
+                graph.update_state(config, {"run_id": run_id}, as_node="approval")
             elif state.next:
-                result = graph.invoke(None, config, durability="sync")
-            else:
-                break
-            after = graph.get_state(config)
-            if after.interrupts:
-                current = main.call("GET", f"/api/claims/{claim_id}")
-                if current.get("signoff"):
-                    continue
-            break
+                graph.update_state(config, {"run_id": run_id})
+        result, waiting = resume_steps(graph, config, claim_id, current, run_id)
+        if waiting:
+            return ""
         reply = reply_of(result["messages"]) if result is not None else ""
         final = main.call("GET", f"/api/claims/{claim_id}")
         observation.finish(

@@ -4,6 +4,8 @@ from backend import db
 
 TABLES = (
     "todos",
+    "model_calls",
+    "claim_work",
     "signoffs",
     "payments",
     "decisions",

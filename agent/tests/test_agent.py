@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from typing import Any
 
@@ -432,11 +433,142 @@ def test_agent_main_does_not_load_dotenv_on_import():
 def test_model_name(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.delenv("MODEL_NAME", raising=False)
-    assert main.model().model_name == "deepseek/deepseek-v4.1-flash"
+    assert main.model_settings() == ("openai/gpt-6-luna", "low")
+    assert main.model().model_name == "openai/gpt-6-luna"
     assert main.model().reasoning_effort == "low"
     assert main.model().request_timeout == main.MODEL_TIMEOUT
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
+    assert main.model_settings() == ("openrouter/free", "none")
     assert main.model().model_name == "openrouter/free"
+    assert main.model().reasoning_effort is None
+
+
+def with_usage(message, prompt: int, completion: int, total: int, cost: float):
+    return message.model_copy(
+        update={
+            "response_metadata": {
+                "token_usage": {
+                    "prompt_tokens": prompt,
+                    "completion_tokens": completion,
+                    "total_tokens": total,
+                    "cost": cost,
+                }
+            }
+        }
+    )
+
+
+def work_rows() -> list[dict[str, Any]]:
+    conn = db.connect()
+    try:
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT run_id, seconds FROM claim_work ORDER BY rowid"
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def test_model_calls_record_exact_tokens_and_cost_with_no_run_id():
+    model = stub(
+        with_usage(tool_call("get_claim", claim_id="CLM-1001"), 10, 2, 12, 0.001),
+        with_usage(
+            tool_call(
+                "record_decision",
+                claim_id="CLM-1001",
+                decision="approve",
+                payout=420,
+                reason="Covered.",
+                policy_section="Section 3, Trip Delay",
+            ),
+            20,
+            3,
+            23,
+            0.002,
+        ),
+        with_usage(AIMessage(content="Decided: approve."), 30, 4, 34, 0.003),
+    )
+    assert claim.run("CLM-1001", model) == "Decided: approve."
+    conn = db.connect()
+    try:
+        rows = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT claim_id, run_id, model, prompt_tokens, completion_tokens,"
+                " total_tokens, cost FROM model_calls ORDER BY rowid"
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+    assert len(rows) == 3
+    assert all(row["claim_id"] == "CLM-1001" for row in rows)
+    assert all(row["run_id"] is None for row in rows)
+    assert all(row["model"] == "openai/gpt-6-luna" for row in rows)
+    assert [
+        (r["prompt_tokens"], r["completion_tokens"], r["total_tokens"]) for r in rows
+    ] == [(10, 2, 12), (20, 3, 23), (30, 4, 34)]
+    assert [r["cost"] for r in rows] == pytest.approx([0.001, 0.002, 0.003])
+
+
+def test_work_time_excludes_the_signoff_wait_and_records_resume_with_no_run(
+    client,
+):
+    model = stub(
+        with_usage(
+            tool_call(
+                "record_decision",
+                claim_id="CLM-1001",
+                decision="approve",
+                payout=1500,
+                reason="Covered.",
+                policy_section="Section 3, Trip Delay",
+            ),
+            10,
+            2,
+            12,
+            0.001,
+        ),
+        with_usage(AIMessage(content="Decided: approve."), 20, 3, 23, 0.002),
+    )
+    claim.run("CLM-1001", model, run_id="RUN-time")
+    assert claim_record()["status"] == "awaiting_signoff"
+    assert len(work_rows()) == 1
+    assert work_rows()[0]["run_id"] == "RUN-time"
+    assert work_rows()[0]["seconds"] > 0
+
+    time.sleep(0.2)
+    assert (
+        client.post(
+            "/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"}
+        ).status_code
+        == 200
+    )
+    assert claim_record()["status"] == "in_progress"
+    claim.resume("CLM-1001", stub(AIMessage(content="unused")))
+    record = claim_record()
+    assert record["status"] == "decided"
+    assert record["payment"]["amount"] == 1500
+    rows = work_rows()
+    assert len(rows) == 2
+    assert rows[0]["run_id"] == "RUN-time"
+    assert rows[1]["run_id"] is None
+    assert sum(row["seconds"] for row in rows) < 0.15
+
+
+def test_a_failed_attempt_records_its_seconds_with_its_run():
+    with pytest.raises(RuntimeError, match="model unavailable"):
+        claim.run_and_release(
+            "CLM-1001",
+            FailingModel(messages=iter([])),
+            run_id="RUN-failed",
+        )
+    rows = work_rows()
+    assert len(rows) == 1
+    assert rows[0]["run_id"] == "RUN-failed"
+    assert rows[0]["seconds"] > 0
+    assert claim_record()["status"] == "waiting"
 
 
 def test_run_agent_route(client, monkeypatch):
