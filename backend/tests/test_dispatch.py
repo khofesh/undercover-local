@@ -53,8 +53,9 @@ def run_count() -> int:
 
 
 def test_start_dispatch_asks_the_service_for_n_and_writes_nothing_first(
-    client, monkeypatch
+    client, sign_in, monkeypatch
 ):
+    sign_in()
     before = run_count()
     with service_stub(202, {"run_id": "RUN-remote"}) as (url, calls):
         monkeypatch.setenv("UNDERCOVER_AGENT", url)
@@ -69,7 +70,8 @@ def test_start_dispatch_asks_the_service_for_n_and_writes_nothing_first(
         assert calls == []
 
 
-def test_start_dispatch_propagates_the_service_refusal(client, monkeypatch):
+def test_start_dispatch_propagates_the_service_refusal(client, sign_in, monkeypatch):
+    sign_in()
     with service_stub(
         409, {"detail": "A dispatch or evaluation is already running."}
     ) as (url, calls):
@@ -81,8 +83,9 @@ def test_start_dispatch_propagates_the_service_refusal(client, monkeypatch):
 
 
 def test_start_dispatch_reports_when_the_agent_service_is_not_running(
-    client, monkeypatch
+    client, sign_in, monkeypatch
 ):
+    sign_in()
     monkeypatch.setenv("UNDERCOVER_AGENT", "http://127.0.0.1:1")
     response = client.post("/api/dispatches", json={"n": 3})
     assert response.status_code == 503

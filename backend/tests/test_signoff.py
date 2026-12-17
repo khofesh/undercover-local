@@ -66,11 +66,10 @@ def held_claim(client):
     )
 
 
-def test_sign_off_records_the_signoff_without_paying(client):
+def test_sign_off_records_the_signed_in_handler_without_paying(client, sign_in):
+    sign_in()
     held_claim(client)
-    response = client.post(
-        "/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"}
-    )
+    response = client.post("/api/claims/CLM-1001/sign-off")
     assert response.status_code == 200
     claim = response.json()
     assert claim["status"] == "in_progress"
@@ -86,13 +85,12 @@ def test_sign_off_records_the_signoff_without_paying(client):
         conn.close()
 
 
-def test_sign_off_notifies_the_agent_only_after_commit(client, monkeypatch):
+def test_sign_off_notifies_the_agent_only_after_commit(client, sign_in, monkeypatch):
+    sign_in()
     held_claim(client)
     with agent_stub() as (url, calls):
         monkeypatch.setenv("UNDERCOVER_AGENT", url)
-        response = client.post(
-            "/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"}
-        )
+        response = client.post("/api/claims/CLM-1001/sign-off")
     assert response.status_code == 200
     assert calls
     assert calls[0]["path"] == "/claims/CLM-1001/resume"
@@ -100,12 +98,11 @@ def test_sign_off_notifies_the_agent_only_after_commit(client, monkeypatch):
     assert calls[0]["signoff"] == "HND-01"
 
 
-def test_sign_off_stands_when_the_agent_is_unreachable(client, monkeypatch):
+def test_sign_off_stands_when_the_agent_is_unreachable(client, sign_in, monkeypatch):
+    sign_in()
     held_claim(client)
     monkeypatch.setenv("UNDERCOVER_AGENT", "http://127.0.0.1:1")
-    response = client.post(
-        "/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"}
-    )
+    response = client.post("/api/claims/CLM-1001/sign-off")
     assert response.status_code == 200
     claim = response.json()
     assert claim["status"] == "in_progress"
@@ -117,31 +114,23 @@ def test_sign_off_stands_when_the_agent_is_unreachable(client, monkeypatch):
     assert saved["payment"] is None
 
 
-def test_sign_off_still_refuses_unauthorized_and_unknown_handlers(client):
+def test_sign_off_refuses_unauthorized_handlers_and_requires_sign_in(client, sign_in):
     held_claim(client)
-    assert (
-        client.post(
-            "/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-99"}
-        ).status_code
-        == 404
-    )
-    limited = [
-        handler | {"can_approve_over_limit": False}
-        for handler in db.handlers()
-        if handler["handler_id"] == "HND-01"
-    ]
-    original = db.handlers
-    try:
-        db.handlers = lambda: limited  # type: ignore[method-assign]
-        assert (
-            client.post(
-                "/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"}
-            ).status_code
-            == 403
-        )
-    finally:
-        db.handlers = original  # type: ignore[method-assign]
+    assert client.post("/api/claims/CLM-1001/sign-off").status_code == 401
+
+    sign_in("marcus.oyelaran@undercover.example")
+    refused = client.post("/api/claims/CLM-1001/sign-off")
+    assert refused.status_code == 403
+    assert "Marcus Oyelaran" in refused.json()["detail"]
     claim = client.get("/api/claims/CLM-1001").json()
     assert claim["status"] == "awaiting_signoff"
     assert claim["signoff"] is None
     assert claim["payment"] is None
+
+
+def test_sign_off_records_whichever_handler_is_signed_in(client, sign_in):
+    held_claim(client)
+    sign_in()
+    assert client.post("/api/claims/CLM-1001/sign-off").status_code == 200
+    claim = client.get("/api/claims/CLM-1001").json()
+    assert claim["signoff"]["handler_id"] == "HND-01"

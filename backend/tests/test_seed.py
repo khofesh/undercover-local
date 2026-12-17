@@ -20,7 +20,8 @@ def raw_counts() -> dict[str, int]:
         conn.close()
 
 
-def mutate_queue(client):
+def mutate_queue(client, sign_in):
+    sign_in()
     assert client.post("/api/claims/CLM-1001/start").json()["status"] == "in_progress"
     client.post(
         "/api/claims/CLM-1001/steps", json={"kind": "message", "text": "Thinking."}
@@ -34,7 +35,7 @@ def mutate_queue(client):
             "policy_section": "Section 3, Trip Delay",
         },
     )
-    client.post("/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"})
+    client.post("/api/claims/CLM-1001/sign-off")
     client.post("/api/claims/CLM-1001/payment", json={"amount": 1500})
     client.post(
         "/api/claims/CLM-1001/model-calls",
@@ -63,8 +64,8 @@ def create_run(client, **overrides):
     return client.post("/api/runs", json=body).json()
 
 
-def test_seed_empties_queue_tables_and_loads_the_queue_again(client):
-    mutate_queue(client)
+def test_seed_empties_queue_tables_and_loads_the_queue_again(client, sign_in):
+    mutate_queue(client, sign_in)
     run = create_run(client)
     client.put(f"/api/runs/{run['run_id']}/claims", json={"claim_ids": ["CLM-1001"]})
     client.post("/api/claims/CLM-1002/start")
@@ -77,8 +78,14 @@ def test_seed_empties_queue_tables_and_loads_the_queue_again(client):
     assert before["run_claims"] == 1
     assert before["model_calls"] == 1
     assert before["claim_work"] == 1
+    conn = db.connect()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+    finally:
+        conn.close()
 
     seed.run()
+    assert client.get("/api/session").status_code == 401
     after = raw_counts()
     assert after["claims"] == 25
     assert after["policies"] == 50
@@ -92,6 +99,7 @@ def test_seed_empties_queue_tables_and_loads_the_queue_again(client):
         "run_claims",
         "model_calls",
         "claim_work",
+        "sessions",
     ):
         assert after[table] == 0
     conn = db.connect()

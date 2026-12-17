@@ -30,6 +30,7 @@ export default defineConfig({
         UNDERCOVER_DB: database,
         UNDERCOVER_CHECKPOINTS: checkpoints,
         UNDERCOVER_AGENT: "http://127.0.0.1:8003",
+        HANDLER_PASSWORD: "e2e-handler-password-123",
       },
     },
     {

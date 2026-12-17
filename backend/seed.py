@@ -3,6 +3,7 @@
 from backend import db
 
 TABLES = (
+    "sessions",
     "model_calls",
     "claim_work",
     "run_claims",
@@ -16,6 +17,7 @@ TABLES = (
     "claims",
     "policies",
     "customers",
+    "handlers",
 )
 
 

@@ -1,4 +1,26 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
+
+const HANDLER_PASSWORD = "e2e-handler-password-123";
+const DANA = "dana.whitfield@undercover.example";
+
+async function signIn(page: Page, email = DANA) {
+  await page.goto("/");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(HANDLER_PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Claims queue" }),
+  ).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await signIn(page);
+});
 
 async function decide(
   request: APIRequestContext,
@@ -90,6 +112,16 @@ test("a claim opens in full", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("the header names the signed-in handler and signs out", async ({
+  page,
+}) => {
+  await expect(page.getByText("Dana Whitfield")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await signIn(page, "marcus.oyelaran@undercover.example");
+  await expect(page.getByText("Marcus Oyelaran")).toBeVisible();
+});
+
 test("the agent's steps appear as it works", async ({ page, request }) => {
   await page.goto("/#/claims/CLM-1005");
   await expect(page.getByText("No steps yet")).toBeVisible();
@@ -132,12 +164,9 @@ test("a payout over the limit waits for a handler's sign-off", async ({
   await page.goto("/#/claims/CLM-1008");
   await expect(page.getByText("Waiting for sign-off").first()).toBeVisible();
   await expect(page.getByText(/payment is held/)).toBeVisible();
-  await page.getByLabel("Handler").selectOption({ label: "Marcus Oyelaran" });
   await page.getByRole("button", { name: "Sign off" }).click();
   await expect(page.getByText("In progress")).toBeVisible();
-  await expect(
-    page.getByText(/Signed off by Marcus Oyelaran on/),
-  ).toBeVisible();
+  await expect(page.getByText(/Signed off by Dana Whitfield on/)).toBeVisible();
   await expect(page.getByText(/The agent is paying the claim/)).toBeVisible();
 
   const received = await request.get("http://127.0.0.1:8003/calls");

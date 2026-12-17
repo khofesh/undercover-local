@@ -208,6 +208,10 @@ export interface Handler {
   can_approve_over_limit: boolean;
 }
 
+export interface SignedInHandler extends Handler {
+  email: string;
+}
+
 async function parse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = (await response.json()) as { detail?: string };
@@ -216,6 +220,12 @@ async function parse<T>(response: Response): Promise<T> {
     );
   }
   return (await response.json()) as T;
+}
+
+async function session(): Promise<SignedInHandler | null> {
+  const response = await fetch("/api/session");
+  if (response.status === 401) return null;
+  return parse<SignedInHandler>(response);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -236,6 +246,10 @@ function post<T>(path: string, body?: object): Promise<T> {
 }
 
 export const api = {
+  getSession: session,
+  signIn: (email: string, password: string) =>
+    post<SignedInHandler>("/api/sign-in", { email, password }),
+  signOut: () => post<{ status: string }>("/api/sign-out"),
   listClaims: () => request<ClaimSummary[]>("/api/claims"),
   getClaim: (id: string) => request<Claim>(`/api/claims/${id}`),
   getPolicy: (id: string) => request<Policy>(`/api/policies/${id}`),
@@ -257,6 +271,5 @@ export const api = {
   listHandlers: () => request<Handler[]>("/api/handlers"),
   runAgent: (id: string) =>
     post<{ thread_id: string }>(`/api/claims/${id}/run`),
-  signOff: (id: string, handlerId: string) =>
-    post<Claim>(`/api/claims/${id}/sign-off`, { handler_id: handlerId }),
+  signOff: (id: string) => post<Claim>(`/api/claims/${id}/sign-off`),
 };

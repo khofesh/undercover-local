@@ -1,3 +1,4 @@
+import { createElement, type ReactNode } from "react";
 import { vi } from "vitest";
 import type {
   Claim,
@@ -7,9 +8,31 @@ import type {
   Evaluation,
   EvaluationClaim,
   EvaluationDetail,
+  SignedInHandler,
 } from "./api";
+import { SessionProvider } from "./SessionProvider";
 
 export type Routes = Record<string, unknown>;
+
+export function signedInHandler(
+  overrides: Partial<SignedInHandler> = {},
+): SignedInHandler {
+  return {
+    handler_id: "HND-01",
+    name: "Dana Whitfield",
+    role: "Senior Claims Handler",
+    email: "dana.whitfield@undercover.example",
+    can_approve_over_limit: true,
+    ...overrides,
+  };
+}
+
+export function withSession(
+  ui: ReactNode,
+  handler: SignedInHandler = signedInHandler(),
+) {
+  return createElement(SessionProvider, { handler, children: ui });
+}
 
 export function stubFetch(routes: Routes) {
   const fetch = vi.fn((path: string, init?: RequestInit) => {

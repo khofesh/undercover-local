@@ -538,10 +538,15 @@ def test_work_time_excludes_the_signoff_wait_and_records_resume_with_no_run(
     time.sleep(0.2)
     assert (
         client.post(
-            "/api/claims/CLM-1001/sign-off", json={"handler_id": "HND-01"}
+            "/api/sign-in",
+            json={
+                "email": "dana.whitfield@undercover.example",
+                "password": "test-handler-password",
+            },
         ).status_code
         == 200
     )
+    assert client.post("/api/claims/CLM-1001/sign-off").status_code == 200
     assert claim_record()["status"] == "in_progress"
     claim.work_claim("CLM-1001", None, stub(AIMessage(content="unused")))
     record = claim_record()

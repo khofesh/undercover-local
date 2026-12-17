@@ -193,6 +193,19 @@ class Handler(BaseModel):
     can_approve_over_limit: bool
 
 
+class SignedInHandler(Handler):
+    email: str
+
+
+class SignInIn(BaseModel):
+    email: str
+    password: str
+
+
+class SignOutOut(BaseModel):
+    status: str
+
+
 class Text(BaseModel):
     text: str
 
@@ -238,10 +251,6 @@ class DecisionIn(BaseModel):
 
 class PaymentIn(BaseModel):
     amount: float = Field(gt=0)
-
-
-class SignOffIn(BaseModel):
-    handler_id: str
 
 
 class RunIn(BaseModel):

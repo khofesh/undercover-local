@@ -9,7 +9,13 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import type { Claim } from "./api";
 import { ClaimView } from "./ClaimView";
-import { claim, stubFetch, type Routes } from "./testing";
+import {
+  claim,
+  signedInHandler,
+  stubFetch,
+  withSession,
+  type Routes,
+} from "./testing";
 
 afterEach(() => {
   cleanup();
@@ -186,15 +192,12 @@ it("signs off a payout over the limit and keeps polling while the agent pays", a
   });
   table["POST /api/claims/CLM-1001/sign-off"] = signedOff;
   const fetch = stubFetch(table);
-  render(<ClaimView claimId="CLM-1001" />);
+  render(withSession(<ClaimView claimId="CLM-1001" />));
   expect(await screen.findByText(/payment is held/)).toBeDefined();
   const button = screen.getByRole("button", { name: "Sign off" });
-  expect(button).toHaveProperty("disabled", true);
+  expect(button).toBeDefined();
+  expect(screen.getByText(/as Dana Whitfield/)).toBeDefined();
 
-  await screen.findByRole("option", { name: "Dana Whitfield" });
-  fireEvent.change(screen.getByLabelText("Handler"), {
-    target: { value: "HND-01" },
-  });
   table["GET /api/claims/CLM-1001"] = signedOff;
   fireEvent.click(button);
   expect(
@@ -204,7 +207,7 @@ it("signs off a payout over the limit and keeps polling while the agent pays", a
   expect(screen.getByText(/The agent is paying the claim/)).toBeDefined();
   expect(fetch).toHaveBeenCalledWith(
     "/api/claims/CLM-1001/sign-off",
-    expect.objectContaining({ body: JSON.stringify({ handler_id: "HND-01" }) }),
+    expect.objectContaining({ method: "POST" }),
   );
 
   table["GET /api/claims/CLM-1001"] = paid;
@@ -248,13 +251,31 @@ it("shows a paid claim with the signer and sign-off time", async () => {
 
 it("shows a sign-off that fails", async () => {
   stubFetch(routes(claim({ status: "awaiting_signoff", decision: APPROVED })));
-  render(<ClaimView claimId="CLM-1001" />);
-  await screen.findByRole("option", { name: "Dana Whitfield" });
-  fireEvent.change(screen.getByLabelText("Handler"), {
-    target: { value: "HND-01" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Sign off" }));
+  render(withSession(<ClaimView claimId="CLM-1001" />));
+  fireEvent.click(await screen.findByRole("button", { name: "Sign off" }));
   expect(await screen.findByText(/No route POST/)).toBeDefined();
+});
+
+it("explains when a handler cannot sign off a held payout", async () => {
+  stubFetch(routes(claim({ status: "awaiting_signoff", decision: APPROVED })));
+  render(
+    withSession(
+      <ClaimView claimId="CLM-1001" />,
+      signedInHandler({
+        handler_id: "HND-02",
+        name: "Marcus Oyelaran",
+        role: "Claims Handler",
+        email: "marcus.oyelaran@undercover.example",
+        can_approve_over_limit: false,
+      }),
+    ),
+  );
+  expect(
+    await screen.findByText(
+      /Marcus Oyelaran cannot sign off payouts over the limit/,
+    ),
+  ).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Sign off" })).toBeNull();
 });
 
 it("shows a declined claim and an error step", async () => {

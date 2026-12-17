@@ -1,6 +1,6 @@
 # Status
 
-The swarm build from `docs/PLAN_SWARM.md` is built.
+The swarm build from `docs/PLAN_SWARM.md` is built. Work on `docs/PLAN_IMPROVE.md` is in progress (Phase 1: handler sign-in).
 
 ## Built
 

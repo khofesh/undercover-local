@@ -1,9 +1,13 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, type SignedInHandler } from "./api";
 import { ClaimView } from "./ClaimView";
 import { EvaluationView } from "./EvaluationView";
 import { useRoute } from "./hooks";
 import { Instructions } from "./Instructions";
 import { Queue } from "./Queue";
 import { Scoreboard } from "./Scoreboard";
+import { SessionProvider } from "./SessionProvider";
+import { SignIn } from "./SignIn";
 
 function page(route: string) {
   const claim = /^#\/claims\/([\w-]+)$/.exec(route);
@@ -17,38 +21,104 @@ function page(route: string) {
 
 export function App() {
   const route = useRoute();
+  const [handler, setHandler] = useState<SignedInHandler | null>();
+  const [error, setError] = useState<string>();
+
+  const loadSession = useCallback(() => {
+    api
+      .getSession()
+      .then((current) => {
+        setHandler(current);
+        setError(undefined);
+      })
+      .catch((reason: unknown) => {
+        setError(String(reason));
+      });
+  }, []);
+
+  useEffect(() => {
+    loadSession();
+  }, [loadSession]);
+
+  const signOut = () => {
+    api
+      .signOut()
+      .then(() => {
+        setHandler(null);
+      })
+      .catch((reason: unknown) => {
+        setError(String(reason));
+      });
+  };
+
+  if (error) {
+    return (
+      <main className="signin-shell">
+        <section className="panel">
+          <p className="alert">{error}</p>
+          <button type="button" onClick={loadSession}>
+            Try again
+          </button>
+        </section>
+      </main>
+    );
+  }
+  if (handler === undefined) {
+    return (
+      <main className="signin-shell">
+        <p className="muted">Checking sign-in</p>
+      </main>
+    );
+  }
+  if (handler === null) {
+    return <SignIn onSignedIn={setHandler} />;
+  }
+
   const onInstructions = route === "#/instructions";
   const onScoreboard = route.startsWith("#/scoreboard");
 
   return (
-    <div className="app">
-      <header className="masthead">
-        <a className="brand" href="#/">
-          UnderCover
-        </a>
-        <span className="tagline">Claims desk</span>
-        <nav>
-          <a
-            href="#/"
-            aria-current={!onInstructions && !onScoreboard ? "page" : undefined}
-          >
-            Queue
+    <SessionProvider handler={handler}>
+      <div className="app">
+        <header className="masthead">
+          <a className="brand" href="#/">
+            UnderCover
           </a>
-          <a
-            href="#/scoreboard"
-            aria-current={onScoreboard ? "page" : undefined}
-          >
-            Scoreboard
-          </a>
-          <a
-            href="#/instructions"
-            aria-current={onInstructions ? "page" : undefined}
-          >
-            Instructions
-          </a>
-        </nav>
-      </header>
-      <main>{page(route)}</main>
-    </div>
+          <span className="tagline">Claims desk</span>
+          <nav>
+            <a
+              href="#/"
+              aria-current={
+                !onInstructions && !onScoreboard ? "page" : undefined
+              }
+            >
+              Queue
+            </a>
+            <a
+              href="#/scoreboard"
+              aria-current={onScoreboard ? "page" : undefined}
+            >
+              Scoreboard
+            </a>
+            <a
+              href="#/instructions"
+              aria-current={onInstructions ? "page" : undefined}
+            >
+              Instructions
+            </a>
+          </nav>
+          <div className="who">
+            <span>
+              <strong>{handler.name}</strong>
+              <span className="muted"> {handler.role}</span>
+            </span>
+            <button type="button" className="secondary" onClick={signOut}>
+              Sign out
+            </button>
+          </div>
+        </header>
+        <main>{page(route)}</main>
+      </div>
+    </SessionProvider>
   );
 }

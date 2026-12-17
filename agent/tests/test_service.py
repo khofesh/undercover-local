@@ -75,9 +75,17 @@ def paused_overlimit(client, claim_id="CLM-1001"):
         ),
     )
     assert main.call("GET", f"/api/claims/{claim_id}")["status"] == "awaiting_signoff"
-    response = client.post(
-        f"/api/claims/{claim_id}/sign-off", json={"handler_id": "HND-01"}
+    assert (
+        client.post(
+            "/api/sign-in",
+            json={
+                "email": "dana.whitfield@undercover.example",
+                "password": "test-handler-password",
+            },
+        ).status_code
+        == 200
     )
+    response = client.post(f"/api/claims/{claim_id}/sign-off")
     assert response.status_code == 200
     current = main.call("GET", f"/api/claims/{claim_id}")
     assert current["status"] == "in_progress"

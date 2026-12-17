@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { api, type Claim, type Step } from "./api";
 import { DECISION_LABELS, label, money } from "./format";
 import { useData } from "./hooks";
+import { useHandler } from "./session";
 
 export function Details({ claim }: Readonly<{ claim: Claim }>) {
   return (
@@ -154,14 +155,21 @@ function SignOffForm({
   claim,
   onDone,
 }: Readonly<{ claim: Claim; onDone: () => void }>) {
-  const { data: handlers } = useData(api.listHandlers);
-  const [handlerId, setHandlerId] = useState("");
+  const handler = useHandler();
   const [error, setError] = useState<string>();
-  const allowed = handlers?.filter((h) => h.can_approve_over_limit) ?? [];
+
+  if (!handler.can_approve_over_limit) {
+    return (
+      <p className="notice">
+        {handler.name} cannot sign off payouts over the limit. Only a handler
+        who can approve payouts over the limit can sign off.
+      </p>
+    );
+  }
 
   const signOff = () => {
     api
-      .signOff(claim.claim_id, handlerId)
+      .signOff(claim.claim_id)
       .then(onDone)
       .catch((reason: unknown) => {
         setError(String(reason));
@@ -170,23 +178,10 @@ function SignOffForm({
 
   return (
     <div className="signoff">
-      <select
-        aria-label="Handler"
-        value={handlerId}
-        onChange={(e) => {
-          setHandlerId(e.target.value);
-        }}
-      >
-        <option value="">Choose a handler</option>
-        {allowed.map((h) => (
-          <option key={h.handler_id} value={h.handler_id}>
-            {h.name}
-          </option>
-        ))}
-      </select>
-      <button type="button" disabled={!handlerId} onClick={signOff}>
+      <button type="button" onClick={signOff}>
         Sign off
       </button>
+      <span className="muted">as {handler.name}</span>
       {error && <p className="alert">{error}</p>}
     </div>
   );

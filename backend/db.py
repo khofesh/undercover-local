@@ -1,8 +1,10 @@
 """The UnderCover database: SQLite, seeded from data/ on first start."""
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -108,6 +110,21 @@ CREATE TABLE IF NOT EXISTS eval_decisions (
     tiny INTEGER NOT NULL,
     PRIMARY KEY (set_name, claim_id)
 );
+CREATE TABLE IF NOT EXISTS handlers (
+    handler_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    email TEXT NOT NULL,
+    can_approve_over_limit INTEGER NOT NULL,
+    salt BLOB,
+    password_hash BLOB
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    handler_id TEXT NOT NULL REFERENCES handlers,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -128,10 +145,23 @@ def plans() -> dict[str, Any]:
     return load("plans.json")
 
 
-@cache
 def handlers() -> list[dict[str, Any]]:
-    """Return the claims handlers."""
-    return load("handlers.json")
+    """Return the claims handlers from the database."""
+    conn = connect()
+    try:
+        rows = conn.execute("SELECT * FROM handlers ORDER BY handler_id").fetchall()
+    finally:
+        conn.close()
+    return [
+        {
+            "handler_id": row["handler_id"],
+            "name": row["name"],
+            "role": row["role"],
+            "email": row["email"],
+            "can_approve_over_limit": bool(row["can_approve_over_limit"]),
+        }
+        for row in rows
+    ]
 
 
 def policy_wording() -> str:
@@ -245,11 +275,44 @@ def init() -> None:
         migrate(conn)
         if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
             seed(conn)
+        elif conn.execute("SELECT COUNT(*) FROM handlers").fetchone()[0] == 0:
+            seed_handlers(conn)
     conn.close()
+
+
+def seed_handlers(conn: sqlite3.Connection) -> None:
+    """Load the handlers and hash the shared handler password when one is set."""
+    password = os.getenv("HANDLER_PASSWORD")
+    rows = []
+    for handler in load("handlers.json"):
+        salt = secrets.token_bytes(16) if password else None
+        password_hash = (
+            hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+            if password and salt
+            else None
+        )
+        rows.append(
+            (
+                handler["handler_id"],
+                handler["name"],
+                handler["role"],
+                handler["email"],
+                int(handler["can_approve_over_limit"]),
+                salt,
+                password_hash,
+            )
+        )
+    conn.executemany(
+        "INSERT INTO handlers"
+        " (handler_id, name, role, email, can_approve_over_limit, salt, password_hash)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
 
 
 def seed(conn: sqlite3.Connection) -> None:
     """Load the queue and reference data, and the answer-key tables."""
+    seed_handlers(conn)
     conn.executemany(
         "INSERT INTO policies VALUES (?, ?)",
         [(p["policy_id"], json.dumps(p)) for p in load("policies.json")],

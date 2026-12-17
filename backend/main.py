@@ -8,10 +8,10 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 
 from agent import claim
-from backend import agent_service, db, scoring
+from backend import agent_service, auth, db, scoring
 from backend.models import (
     AwaitingPayout,
     Claim,
@@ -41,7 +41,9 @@ from backend.models import (
     RunClaimsIn,
     RunIn,
     Section,
-    SignOffIn,
+    SignedInHandler,
+    SignInIn,
+    SignOutOut,
     StartedRun,
     StepIn,
     Text,
@@ -119,6 +121,43 @@ def claim_record(conn: sqlite3.Connection, claim_id: str) -> Claim:
 def health() -> dict[str, str]:
     """Check that the backend is running."""
     return {"status": "ok"}
+
+
+@app.post("/api/sign-in", operation_id="sign_in")
+def sign_in(
+    body: SignInIn,
+    request: Request,
+    response: Response,
+    conn: Conn,
+) -> SignedInHandler:
+    """Sign a handler in with email and password and set the session cookie."""
+    if auth.no_password_set(conn):
+        raise HTTPException(
+            401,
+            "No password is set. Add HANDLER_PASSWORD to .env and run npm run seed.",
+        )
+    account = auth.authenticate(conn, body.email, body.password)
+    if account is None:
+        raise HTTPException(401, "Email or password is not correct.")
+    token = auth.create_session(conn, account["handler_id"])
+    auth.set_session_cookie(response, request, token)
+    return SignedInHandler.model_validate(auth.public_handler(account))
+
+
+@app.post("/api/sign-out", operation_id="sign_out")
+def sign_out(request: Request, response: Response, conn: Conn) -> SignOutOut:
+    """Sign the current handler out and clear the session cookie."""
+    token = request.cookies.get(auth.COOKIE)
+    if token:
+        auth.delete_session(conn, token)
+    response.delete_cookie(auth.COOKIE, path="/")
+    return SignOutOut(status="signed out")
+
+
+@app.get("/api/session", operation_id="get_signed_in_handler")
+def get_signed_in_handler(_handler: auth.HandlerDep) -> SignedInHandler:
+    """Tell the dashboard which handler is signed in."""
+    return SignedInHandler.model_validate(_handler)
 
 
 @app.get("/api/claims", operation_id="list_claims")
@@ -597,7 +636,7 @@ def dispatch_summary(rows: list[sqlite3.Row]) -> DispatchSummary:
 
 
 @app.post("/api/dispatches", operation_id="start_dispatch", status_code=202)
-def start_dispatch(dispatch: DispatchIn) -> StartedRun:
+def start_dispatch(dispatch: DispatchIn, _handler: auth.HandlerDep) -> StartedRun:
     """Ask the agent service to start a dispatch with N claim agents."""
     return StartedRun.model_validate(agent_service.start_dispatch(dispatch.n))
 
@@ -739,7 +778,7 @@ def evaluation_base(run: sqlite3.Row, rows: list[sqlite3.Row]) -> dict[str, Any]
 
 
 @app.post("/api/evaluations", operation_id="start_evaluation", status_code=202)
-def start_evaluation(evaluation: EvaluationIn) -> StartedRun:
+def start_evaluation(evaluation: EvaluationIn, _handler: auth.HandlerDep) -> StartedRun:
     """Ask the agent service to start an evaluation with N claim agents."""
     return StartedRun.model_validate(
         agent_service.start_evaluation(
@@ -778,21 +817,24 @@ def get_evaluation(evaluation_id: str, conn: Conn) -> EvaluationDetail:
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
 def sign_off_claim(
     claim_id: str,
-    signoff: SignOffIn,
     tasks: BackgroundTasks,
     conn: Conn,
+    signed_in: auth.HandlerDep,
 ) -> Claim:
-    """Sign off a payout over $1,000 as a handler, and send the claim to the agent."""
+    """Sign off a payout over the limit as the signed-in handler."""
+    if not signed_in["can_approve_over_limit"]:
+        raise HTTPException(
+            403,
+            f"{signed_in['name']} cannot sign off payouts over the limit.",
+        )
     with db.immediate(conn):
         row = find(conn, "claims", "claim_id", claim_id)
         if row["evaluation_id"] is not None:
             raise HTTPException(409, f"Claim {claim_id} is an evaluation copy.")
         require_status(conn, claim_id, "awaiting_signoff")
-        if not handler(signoff.handler_id)["can_approve_over_limit"]:
-            raise HTTPException(403, f"Handler {signoff.handler_id} cannot sign off")
         conn.execute(
             "INSERT INTO signoffs (claim_id, handler_id) VALUES (?, ?)",
-            (claim_id, signoff.handler_id),
+            (claim_id, signed_in["handler_id"]),
         )
         set_status(conn, claim_id, "in_progress")
         signed = claim_record(conn, claim_id)

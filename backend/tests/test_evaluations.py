@@ -249,7 +249,7 @@ def test_create_evaluation_validates_its_inputs(client):
     assert client.post("/api/runs", json=missing).status_code == 422
 
 
-def test_copies_are_hidden_and_refuse_run_agent_and_sign_off(client):
+def test_copies_are_hidden_and_refuse_run_agent_and_sign_off(client, sign_in):
     run = create_evaluation(client, tiny=True)
     copy_id = run["claim_ids"][0]
     original_id = query(
@@ -284,9 +284,8 @@ def test_copies_are_hidden_and_refuse_run_agent_and_sign_off(client):
     )
     held = client.get(f"/api/claims/{copy_id}").json()
     assert held["status"] == "awaiting_signoff"
-    refused = client.post(
-        f"/api/claims/{copy_id}/sign-off", json={"handler_id": "HND-01"}
-    )
+    sign_in()
+    refused = client.post(f"/api/claims/{copy_id}/sign-off")
     assert refused.status_code == 409
     assert "evaluation copy" in refused.json()["detail"]
     assert client.get(f"/api/claims/{copy_id}").json()["payment"] is None
@@ -441,7 +440,8 @@ def service_stub(
         thread.join(timeout=1)
 
 
-def test_start_evaluation_proxies_n_set_and_tiny(client, monkeypatch):
+def test_start_evaluation_proxies_n_set_and_tiny(client, sign_in, monkeypatch):
+    sign_in()
     before = query("SELECT COUNT(*) AS count FROM runs")[0]["count"]
     with service_stub(202, {"run_id": "RUN-remote"}) as (url, calls):
         monkeypatch.setenv("UNDERCOVER_AGENT", url)

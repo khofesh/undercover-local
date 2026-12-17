@@ -5,6 +5,11 @@ from backend import db, seed
 DECISION = {"reason": "Covered.", "policy_section": "Section 3, Trip Delay"}
 
 
+@pytest.fixture(autouse=True)
+def signed_in(sign_in):
+    sign_in()
+
+
 def start(client, claim_id="CLM-1001"):
     return client.post(f"/api/claims/{claim_id}/start")
 
@@ -20,10 +25,8 @@ def pay(client, amount, claim_id="CLM-1001"):
     return client.post(f"/api/claims/{claim_id}/payment", json={"amount": amount})
 
 
-def sign_off(client, handler_id="HND-01", claim_id="CLM-1001"):
-    return client.post(
-        f"/api/claims/{claim_id}/sign-off", json={"handler_id": handler_id}
-    )
+def sign_off(client, claim_id="CLM-1001"):
+    return client.post(f"/api/claims/{claim_id}/sign-off")
 
 
 def release(client, reason, claim_id="CLM-1001"):
@@ -169,17 +172,18 @@ def test_cannot_sign_off_a_claim_not_awaiting_it(client):
     assert sign_off(client).status_code == 409
 
 
-def test_sign_off_by_unknown_handler(client):
+def test_sign_off_requires_sign_in(client):
     start(client)
     decide(client, "approve", 1500)
-    assert sign_off(client, "HND-99").status_code == 404
+    client.post("/api/sign-out")
+    assert sign_off(client).status_code == 401
 
 
-def test_sign_off_by_handler_without_authority(client, monkeypatch):
+def test_sign_off_by_handler_without_authority(client, sign_in):
     start(client)
     decide(client, "approve", 1500)
-    limited = [h | {"can_approve_over_limit": False} for h in db.handlers()]
-    monkeypatch.setattr(db, "handlers", lambda: limited)
+    client.post("/api/sign-out")
+    sign_in("marcus.oyelaran@undercover.example")
     assert sign_off(client).status_code == 403
 
 
