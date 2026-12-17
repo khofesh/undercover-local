@@ -1,6 +1,6 @@
 # Status
 
-The swarm build from `docs/PLAN_SWARM.md` is built. Work on `docs/PLAN_IMPROVE.md` is in progress (Phases 1-4: handler sign-in, versioned configuration and settings, judge and grades, improver and rounds).
+The swarm build from `docs/PLAN_SWARM.md` is built. Work on `docs/PLAN_IMPROVE.md` is in progress (Phases 1-5: handler sign-in, versioned configuration and settings, judge and grades, improver and rounds, Improvement page).
 
 ## Built
 

@@ -9,6 +9,9 @@ import type {
   Evaluation,
   EvaluationClaim,
   EvaluationDetail,
+  RecipeVersion,
+  Round,
+  RoundProposal,
   Settings,
   SignedInHandler,
 } from "./api";
@@ -158,6 +161,98 @@ export function configVersion(
       reasoning_effort_after: "low",
     },
     held_out_scores: null,
+    ...overrides,
+  };
+}
+
+export function roundProposal(
+  overrides: Partial<RoundProposal> = {},
+): RoundProposal {
+  return {
+    kind: "change",
+    reason: "Add a clearer rule for delays.",
+    instructions: "Old line.\nNew line.",
+    model: "openai/gpt-6-luna",
+    reasoning_effort: "low",
+    recipe: null,
+    instructions_diff: ["-Old line.", "+New line."],
+    model_before: "openai/gpt-6-luna",
+    model_after: "openai/gpt-6-luna",
+    reasoning_effort_before: "low",
+    reasoning_effort_after: "low",
+    ...overrides,
+  };
+}
+
+export function roundData(overrides: Partial<Round> = {}): Round {
+  return {
+    round_id: "RND-1",
+    status: "open",
+    stage: "change_waiting",
+    recipe_version: 1,
+    recipe: "1. Read results.",
+    settings: {
+      approval_limit: 1000,
+      objectives: { accuracy: 0.6, grade: 1 },
+      noise: {
+        accuracy: 0.1,
+        grade: 0.15,
+        cost_per_claim: 0.15,
+        seconds_per_claim: 0.15,
+      },
+      tolerance: {
+        accuracy: 0.1,
+        grade: 0.15,
+        cost_per_claim: 1,
+        seconds_per_claim: 0.25,
+      },
+      spending_limit: 0.5,
+      evaluation_concurrency: 25,
+    },
+    tried_version: null,
+    reason: "Improve delays.",
+    held_out_before: { accuracy: 0.8, grade: 1.5 },
+    held_out_after: null,
+    verdict: null,
+    why: null,
+    cost: 0.02,
+    proposal: roundProposal(),
+    approvals: [],
+    thread_id: "round-1",
+    started_by: "Dana Whitfield",
+    started_at: "2026-12-05 10:00:00",
+    finished_at: null,
+    first_evaluations_done: 3,
+    first_evaluations_needed: 0,
+    first_evaluations_total: 3,
+    first_evaluations_remaining: [],
+    evaluations_done: 0,
+    evaluations_total: 3,
+    current_version: 1,
+    models_allowed: [
+      {
+        model: "openai/gpt-6-luna",
+        reasoning_efforts: ["none", "low", "medium"],
+        input_price: 0.1,
+        output_price: 0.5,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+export function recipeVersion(
+  overrides: Partial<RecipeVersion> = {},
+): RecipeVersion {
+  return {
+    version: 1,
+    recipe: "1. Call read_results.",
+    reason: "Initial recipe",
+    proposed_by: "System",
+    approved_by: "System",
+    created_at: "2026-12-01 10:00:00",
+    approved_at: "2026-12-01 10:00:00",
+    diff: [],
     ...overrides,
   };
 }

@@ -4,6 +4,7 @@ import { ClaimView } from "./ClaimView";
 import { Configuration } from "./Configuration";
 import { EvaluationView } from "./EvaluationView";
 import { useRoute } from "./hooks";
+import { Improvement } from "./Improvement";
 import { Queue } from "./Queue";
 import { Scoreboard } from "./Scoreboard";
 import { SessionProvider } from "./SessionProvider";
@@ -17,6 +18,7 @@ function page(route: string) {
   if (evaluation?.[1]) return <EvaluationView evaluationId={evaluation[1]} />;
   if (route === "#/scoreboard") return <Scoreboard />;
   if (route === "#/configuration") return <Configuration />;
+  if (route === "#/improvement") return <Improvement />;
   if (route === "#/settings") return <Settings />;
   return <Queue />;
 }
@@ -78,6 +80,7 @@ export function App() {
 
   const onScoreboard = route.startsWith("#/scoreboard");
   const onConfiguration = route === "#/configuration";
+  const onImprovement = route === "#/improvement";
   const onSettings = route === "#/settings";
 
   return (
@@ -92,7 +95,10 @@ export function App() {
             <a
               href="#/"
               aria-current={
-                !onScoreboard && !onConfiguration && !onSettings
+                !onScoreboard &&
+                !onConfiguration &&
+                !onImprovement &&
+                !onSettings
                   ? "page"
                   : undefined
               }
@@ -110,6 +116,12 @@ export function App() {
               aria-current={onConfiguration ? "page" : undefined}
             >
               Configuration
+            </a>
+            <a
+              href="#/improvement"
+              aria-current={onImprovement ? "page" : undefined}
+            >
+              Improvement
             </a>
             <a href="#/settings" aria-current={onSettings ? "page" : undefined}>
               Settings

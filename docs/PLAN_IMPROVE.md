@@ -94,12 +94,12 @@ Add the recipe file and version records, the backend round and proposal records,
 
 Build the Improvement page on top of the backend round records. It lets an authorized handler start a round and stop an open round; shows where an open round has got to as it happens (first evaluations 1, 2 or 3 of 3, improver working, change waiting for approval, evaluations 1, 2 or 3 of 3, verdict, recipe waiting for approval, finished or stopped); shows a waiting proposal's instructions diff with model and reasoning effort before and after, or recipe diff, with approve and reject and a rejection reason; lists rounds newest first with recipe version, settings used, version tried, reason, held-out before/after, verdict and why, approvals/rejections with handlers and times, and cost; draws an SVG chart of held-out accuracy and grade for each version tried; lists recipe versions and uses one diff view for both versions and recipes. Non-authorized handlers see why they cannot act; loading, empty and error states say what to do next; the page follows `docs/BRAND.md` in light and dark mode and works on a laptop screen.
 
-- [ ] Start round and stop round controls call the backend, show refusals and the running-work message, and refresh the stage as the round progresses; only one round is open at a time.
-- [ ] The stage display covers all listed stages including first evaluations and evaluations counted 1, 2 or 3 of 3, verdict, recipe approval and finished/stopped; a round with no proposal shows no version tried.
-- [ ] A waiting change shows an instructions diff with additions/removals in color and model/effort before and after; a waiting recipe shows the recipe diff; approve and reject with reason work and the rejection reason is passed on; one diff view serves both.
-- [ ] Rounds list newest first with all recorded fields and cost; recipe versions are listed; the SVG chart shows held-out accuracy and grade of each version tried with no new library.
-- [ ] Permission messages for handlers who cannot start/stop/approve/reject appear with the reason; empty/loading/error states give the next action.
-- [ ] Vitest tests cover each stage, diffs, approve/reject, permissions, rounds list, chart and recipe versions; browser check shows the page working in light and dark; `npm run check:ts` passes.
+- [x] Start round and stop round controls call the backend, show refusals and the running-work message, and refresh the stage as the round progresses; only one round is open at a time.
+- [x] The stage display covers all listed stages including first evaluations and evaluations counted 1, 2 or 3 of 3, verdict, recipe approval and finished/stopped; a round with no proposal shows no version tried.
+- [x] A waiting change shows an instructions diff with additions/removals in color and model/effort before and after; a waiting recipe shows the recipe diff; approve and reject with reason work and the rejection reason is passed on; one diff view serves both.
+- [x] Rounds list newest first with all recorded fields and cost; recipe versions are listed; the SVG chart shows held-out accuracy and grade of each version tried with no new library.
+- [x] Permission messages for handlers who cannot start/stop/approve/reject appear with the reason; empty/loading/error states give the next action.
+- [x] Vitest tests cover each stage, diffs, approve/reject, permissions, rounds list, chart and recipe versions; browser check shows the page working in light and dark; `npm run check:ts` passes.
 
 ## Phase 6: Enterprise polish, end-to-end tests, live runs and docs
 

@@ -288,6 +288,83 @@ export interface Settings {
   history: SettingChange[];
 }
 
+export type RoundStatus = "open" | "finished" | "stopped";
+export type ProposalKind = "change" | "recipe";
+export type ProposalDecision = "approve" | "reject";
+
+export interface RoundProposal {
+  kind: ProposalKind;
+  reason: string;
+  instructions: string | null;
+  model: string | null;
+  reasoning_effort: string | null;
+  recipe: string | null;
+  instructions_diff: string[];
+  model_before: string | null;
+  model_after: string | null;
+  reasoning_effort_before: string | null;
+  reasoning_effort_after: string | null;
+}
+
+export interface RoundApproval {
+  proposal_kind: ProposalKind;
+  decision: ProposalDecision;
+  handler_id: string;
+  handler_name: string;
+  reason: string;
+  decided_at: string;
+}
+
+export interface RoundSettings {
+  approval_limit: number;
+  objectives: ObjectiveSettings;
+  noise: RatioSettings;
+  tolerance: RatioSettings;
+  spending_limit: number;
+  evaluation_concurrency: number;
+}
+
+export interface Round {
+  round_id: string;
+  status: RoundStatus;
+  stage: string;
+  recipe_version: number;
+  recipe: string;
+  settings: RoundSettings;
+  tried_version: number | null;
+  reason: string | null;
+  held_out_before: Record<string, number | null> | null;
+  held_out_after: Record<string, number | null> | null;
+  verdict: string | null;
+  why: string | null;
+  cost: number;
+  proposal: RoundProposal | null;
+  approvals: RoundApproval[];
+  thread_id: string;
+  started_by: string;
+  started_at: string;
+  finished_at: string | null;
+  first_evaluations_done: number;
+  first_evaluations_needed: number;
+  first_evaluations_total: number;
+  first_evaluations_remaining: string[];
+  evaluations_done: number;
+  evaluations_total: number;
+  current_version: number;
+  models_allowed: ModelOption[];
+}
+
+export interface RecipeVersion {
+  version: number;
+  recipe: string;
+  reason: string;
+  proposed_by: string;
+  approved_by: string;
+  created_at: string;
+  approved_at: string;
+  diff: string[];
+}
+
 async function parse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = (await response.json()) as { detail?: string };
@@ -348,6 +425,21 @@ export const api = {
   getSettings: () => request<Settings>("/api/settings"),
   updateSetting: (key: string, value: unknown) =>
     post<Settings>(`/api/settings/${key}`, { value }),
+  listRounds: () => request<Round[]>("/api/rounds"),
+  startRound: () => post<{ round_id: string }>("/api/rounds"),
+  stopRound: (id: string) => post<Round>(`/api/rounds/${id}/stop`),
+  decideProposal: (
+    id: string,
+    kind: ProposalKind,
+    decision: ProposalDecision,
+    reason: string,
+  ) =>
+    post<{ round_id: string }>(`/api/rounds/${id}/decisions`, {
+      kind,
+      decision,
+      reason,
+    }),
+  listRecipes: () => request<RecipeVersion[]>("/api/recipes"),
   listHandlers: () => request<Handler[]>("/api/handlers"),
   runAgent: (id: string) =>
     post<{ thread_id: string }>(`/api/claims/${id}/run`),

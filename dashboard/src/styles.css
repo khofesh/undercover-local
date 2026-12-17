@@ -608,6 +608,127 @@ select:disabled {
   margin-top: 1rem;
 }
 
+.stage-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.stage-text {
+  font-weight: 600;
+}
+
+.round-card {
+  background: var(--subtle);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+  margin-top: 0.75rem;
+}
+
+.round-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.round-card .version-head {
+  margin-bottom: 0.5rem;
+}
+
+.proposal-panel {
+  margin-top: 1rem;
+  background: var(--panel);
+}
+
+.proposal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.proposal-actions label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.actions-row {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.round-settings {
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 0.75rem;
+}
+
+.score-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.approval-list {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.version-chart {
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  display: block;
+}
+
+.chart-grid {
+  stroke: var(--subtle);
+  stroke-width: 1;
+}
+
+.chart-axis-label {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.chart-legend {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chart-legend-accuracy {
+  fill: var(--green-text);
+}
+
+.chart-legend-grade {
+  fill: var(--marigold-text);
+}
+
+.chart-line-accuracy {
+  fill: none;
+  stroke: var(--sea-green);
+  stroke-width: 2.5;
+}
+
+.chart-line-grade {
+  fill: none;
+  stroke: var(--marigold);
+  stroke-width: 2.5;
+}
+
+.chart-point-accuracy {
+  fill: var(--sea-green);
+}
+
+.chart-point-grade {
+  fill: var(--marigold);
+}
+
 .run-meta {
   margin-bottom: 0.75rem;
 }
