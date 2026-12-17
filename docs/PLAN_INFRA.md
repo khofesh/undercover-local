@@ -5,7 +5,7 @@ This plan replaces Supabase in Week 3 with Postgres on Amazon RDS. Terraform des
 The product stays on SQLite through Week 2. The work is in two parts:
 
 - **Part A, phases 1 to 3, can be built now.** It adds `infra/` and the notebooks' connection helper. It doesn't touch `backend/`, `agent/`, `dashboard/` or the Week 2 labs.
-- **Part B, phases 4 to 6, starts after the Week 2 Day 5 build.** It moves the product to Postgres and updates the Week 3 briefs and notebooks.
+- **Part B, phases 4 to 8, starts after the Week 2 Day 5 build.** It moves the product to Postgres, runs the Lambda packages locally in AWS's own Lambda image, and updates the Week 3 briefs and notebooks.
 
 ## The approach
 
@@ -16,6 +16,7 @@ The product stays on SQLite through Week 2. The work is in two parts:
 | Terraform | The RDS Postgres instance, its security group and its parameter group |
 | The notebooks, as now | Lambda functions, Function URLs, roles, logs, the Gateway, Policy and Memory |
 | The AgentCore CLI, as now | AgentCore Runtime |
+| `infra/lambda/`, on the emulator only | A local run of each Lambda package in AWS's Lambda image, standing in for the function's Function URL |
 
 The notebooks teach by creating their resources step by step, and they have their own teardown. Moving those resources into Terraform would remove the lesson and give them two owners.
 
@@ -27,24 +28,32 @@ Every command checks the account before it does anything. The emulator's account
 
 ### What the emulator can and can't do
 
-We tried 1.0.1285 with small throwaway functions:
+We tried 1.0.1285 and 1.0.1295 with small throwaway functions:
 
 | Part | On the emulator |
 |---|---|
-| Lambda, public Function URL, roles, logs | Works |
+| Creating Lambda functions, public Function URLs, roles, logs | Works |
+| Running a function that needs C extensions, TLS or sockets: the app, the context layer, psycopg | **Doesn't work.** See phase 1's results |
+| The same package in AWS's Lambda base image under Compose | Works, on real CPython, but called as an invoke, not through a Function URL |
 | Memory, with both of the lab's strategies | Works, but records hold the raw messages because no model runs |
 | Lambda Function URL with IAM sign-in | Refuses unsigned requests; signed requests not tried |
 | Gateway with OpenAPI or MCP server targets | **Doesn't work.** It reports `READY` but lists no tools |
 | Policy in `ENFORCE` mode | **Doesn't work.** A $4,800 payment went through |
-| RDS, and Terraform itself | **Not tried yet.** Phase 1 finds out |
-| AgentCore Runtime with `agentcore deploy` | Not tried yet. Phase 6 finds out |
+| RDS, and Terraform itself | Works. See phase 1's results |
+| AgentCore Runtime with `agentcore deploy` | Not tried yet. Phase 8 finds out |
 
 The emulator loses everything when it stops. Starting it again means applying Terraform and seeding the database again, so one command does all of that.
 
 ### The database
 
 - **On AWS:** one small single-AZ Postgres instance, `db.t4g.micro`, with a public endpoint, because Lambda and AgentCore Runtime have no fixed addresses outside a VPC. Its port is open to the internet. A long random password and verified TLS protect it, and it holds only fictional data. A real insurer would use a private network.
-- **On the emulator:** the same Terraform resource, if phase 1 shows that it gives us a Postgres we can connect to. If it doesn't, a local Postgres container serves the data, on `127.0.0.1` only, and Terraform still creates the RDS instance on the emulator to rehearse it. The helper hides the difference from the notebooks.
+- **On the emulator:** the same Terraform resource. Natively on Linux it's a real Postgres we connect to. In Docker, on a Mac or Windows, a local Postgres container serves the data on `127.0.0.1` only, and Terraform still creates the RDS instance on the emulator to rehearse it. The helper hides the difference from the notebooks.
+
+### The functions on the emulator
+
+The emulator's Lambda can't run our code, so on the emulator a notebook does two things. It still creates the function, its role, its log group and its Function URL on the emulator, so those calls are rehearsed. Then it runs the same package in AWS's Lambda base image, under Compose on the laptop, and calls that in place of the Function URL. The cell's output says so, so nobody mistakes it for the emulator's Lambda.
+
+The base image runs our zip on real CPython 3.12 with the Lambda runtime, so the package, its handler and its Linux wheels are tested before AWS. It takes Lambda invokes, not HTTP, so a small adapter in front of it turns each HTTP request into a Function URL event and the reply back into HTTP, as a Function URL does. For a function with `AWS_IAM` auth, the adapter refuses a request without a valid signature from the emulator's credentials.
 
 ## The files
 
@@ -59,6 +68,7 @@ infra/
   aws.tfvars
   undercover-infra-policy.json  the RDS and security group permissions the undercover user lacks
   manage.py                     up, down, status
+  lambda/                       Part B: AWS's Lambda image under Compose, and the Function URL adapter
 labs/
   week3_infra.py                the notebooks' connection helper
 ```
@@ -118,7 +128,7 @@ Tried on 2026-12-17 with Terraform 1.17.3, the AWS provider 6.75.0 and AWS Emula
 - **RDS on the emulator is a real PostgreSQL 17.9,** served by the emulator's own process on `127.0.0.1`. psycopg wrote a row and read it back with `sslmode=verify-full` against the emulator's `ca.pem`. The emulator honors `rds.force_ssl`: with `1` a connection without TLS is refused, with `0` it is allowed.
 - **The database's port is random,** new for each instance, and the instance's `port` setting is ignored: Terraform's `port` attribute reports the setting, while `endpoint` has the port that answers. The outputs read the port from `endpoint`.
 - **After a restart the emulator is empty,** so the emulator's state file is out of date. `up` deletes it when it starts the emulator itself, and a fresh `apply` works.
-- **A Lambda function on the emulator can't reach the database.** Its Python is the emulator's own interpreter, not CPython's: it loads no C extensions (no `psycopg_binary`, no `pydantic_core`), and it has no `_ssl` or `_ctypes`, and a partial `socket`. psycopg fails to import on both the 3.12 and 3.13 runtimes, and so does the pure-Python pg8000 (`socket.inet_ntop`). The same limits mean a FastAPI app, or a function calling any HTTPS address, won't run in a Lambda on the emulator. **Part B must be reviewed against this before phase 5:** the Day 2 Lab 2 row of its table, "App on Lambda", doesn't hold on this build.
+- **A Lambda function on the emulator can't reach the database.** Its Python is the emulator's own interpreter, not CPython's: it loads no C extensions (no `psycopg_binary`, no `pydantic_core`), and it has no `_ssl` or `_ctypes`, and a partial `socket`. psycopg fails to import on both the 3.12 and 3.13 runtimes, and so does the pure-Python pg8000 (`socket.inet_ntop`). The same limits mean a FastAPI app, or a function calling any HTTPS address, won't run in a Lambda on the emulator. Part B now runs the functions locally in AWS's Lambda image on the emulator: see "The functions on the emulator" and phase 6.
 - **Tried again on 1.0.1295: no change.** Its Lambda Python still has no `_ssl`, `_ctypes` or `_socket` and loads no C extensions. Container-image functions don't get around it: the emulator's ECR accepts the image only through the API (its registry refuses layers over a size limit with 413 and refuses manifests), the function is created, and invoking it says "The runtime an image package is not supported by this emulator, which runs the Python and node runtimes". Running the emulator in a container changes nothing, since it's the same interpreter.
 - **What does work: AWS's Lambda base image under Compose.** `public.ecr.aws/lambda/python:3.13` includes the Lambda Runtime Interface Emulator. Built with psycopg and run by `podman compose` (Podman 5.8.11 with the Docker Compose 5.8.1 plugin) beside a `postgres:17` service, a handler invoked at `http://127.0.0.1:9000/2015-03-31/functions/function/invocations` ran on CPython 3.13.18 with OpenSSL, wrote and read a row, and reached a public HTTPS site. It takes a Lambda invoke, not a Function URL request.
 - **The choice: RDS on the emulator when it runs natively on Linux.** In Docker, on a Mac or Windows, the database's random port inside the container can't be published to the host, so there a local `postgres:17` container on `127.0.0.1` serves the data, and Terraform still creates the RDS instance on the emulator to rehearse it. `database_url()` hides the difference.
@@ -136,7 +146,7 @@ Tried on 2026-12-17 with Terraform 1.17.3, the AWS provider 6.75.0 and AWS Emula
 
 Nothing is created on AWS in this phase.
 
-Notes: the AWS plan is checked by `terraform -chdir=infra test`, with a stand-in provider, so no account is needed. The Docker route was run end to end with Podman standing in for Docker; on Linux it adds `:Z` to the mount and runs as the user (`--userns=keep-id` under Podman). `undercover-infra-policy.json` can't be checked on the emulator, which never refuses a request: phase 6 is its first real test.
+Notes: the AWS plan is checked by `terraform -chdir=infra test`, with a stand-in provider, so no account is needed. The Docker route was run end to end with Podman standing in for Docker; on Linux it adds `:Z` to the mount and runs as the user (`--userns=keep-id` under Podman). `undercover-infra-policy.json` can't be checked on the emulator, which never refuses a request: phase 8 is its first real test.
 
 ## Phase 3: The notebooks' connection
 
@@ -154,54 +164,112 @@ Then stop. Week 2's builds go ahead on SQLite.
 
 # Part B: at the start of Week 3
 
-Start this once the Week 2 Day 5 build is finished and committed. Check this part against the code first, since three builds will have changed it.
+The Week 2 Day 5 build is finished, so Part B can start. It was checked against the code on 2026-12-17, which gave these findings:
 
-## Phase 4: The product on Postgres
+- **The backend uses `sqlite3` directly.** About 130 queries in `backend/db.py`, `main.py`, `rounds.py`, `improvement.py`, `settings.py`, `versions.py` and `auth.py` use `?` placeholders, and a few use SQLite-only SQL: `BEGIN IMMEDIATE` to claim work, `INSERT OR REPLACE` for judgments, `AUTOINCREMENT` with `lastrowid`, and `PRAGMA table_info` for added columns.
+- **Money and costs are `REAL` columns.** On SQLite these are 8-byte floats, but on Postgres `REAL` is a 4-byte float, which would round payouts and costs. They become `DOUBLE PRECISION`.
+- **Times are text** written by `CURRENT_TIMESTAMP` in SQLite's format. Postgres writes the same default in another format, so the app sets every time itself, in one format, on both databases.
+- **The agent's progress** uses `SqliteSaver` in `agent/checkpoints.py` for the claim graph and in `agent/improver.py` for the improver. `langgraph-checkpoint-postgres` isn't a dependency yet.
+- **The `server` group** already has SQLAlchemy, psycopg and Mangum. The Week 3 briefs expect a SQLAlchemy `backend/database.py` and a `Database` dependency in `backend/dependencies.py` that commits when the request ends.
+- **The Lambda handler** (`backend.main.handler`) doesn't exist yet. The Week 3 Day 2 build adds it, so the local Lambda run is built and tested on its own in phase 6, and tried with the app only once that build exists.
 
-- **The backend** uses Postgres when `DATABASE_URL` is set and SQLite when it isn't. SQLite stays for the tests, which need no network. It moves to SQLAlchemy, which the Week 3 briefs expect and the `server` dependency group already has.
-- **The agent's progress** uses `PostgresSaver` when `DATABASE_URL` is set and `SqliteSaver` when it isn't.
-- **Sign-in** stays the backend's own from Week 2 Day 5. RDS replaces only Supabase's database, so the `VITE_SUPABASE_*` settings aren't needed.
-- **The data** starts fresh with `npm run seed`. Nothing is copied from `undercover.db`.
+Phases 4 to 6 come before the Week 3 Day 2 build. Phase 7 changes the briefs and notebooks before each one is used, and its checks for each lab are ticked off once that day's build exists. Phase 8 is the move to AWS.
+
+## Phase 4: The backend on SQLAlchemy, still on SQLite
+
+First the backend changes how it talks to the database, with nothing else changing, so the existing tests show nothing broke.
+
+- `backend/database.py` makes the engine: SQLite at `UNDERCOVER_DB` as now, or Postgres when `DATABASE_URL` is set. The schema becomes SQLAlchemy `MetaData`, so one definition creates the tables on both. Columns added since the pilot become part of it, which removes `PRAGMA table_info`.
+- `backend/dependencies.py` has the `Database` dependency, a connection in a transaction that commits when the request ends, as the Week 3 briefs expect.
+- Queries stay as SQL, through SQLAlchemy Core's `text()` with named parameters. An ORM rewrite would change every operation for no gain the briefs need.
+- The SQLite-only SQL goes. Claiming a claim becomes one conditional `UPDATE ... WHERE status = 'waiting'` that checks how many rows changed. Judgments use `INSERT ... ON CONFLICT DO UPDATE`, and new rows return their ids with `RETURNING`. SQLite and Postgres both accept all three.
+- Money and costs become `DOUBLE PRECISION`, and the app writes every time itself.
 
 Success criteria:
 
-- [ ] The backend's tests pass on SQLite, and again on Postgres
+- [ ] No module outside `backend/database.py` imports `sqlite3`, shown by a search
+- [ ] Every existing backend test passes without changing what it checks
+- [ ] Two workers starting the same claim at once on SQLite: one succeeds and one is refused
+- [ ] The Playwright tests pass
+- [ ] `npm run check` is green
+
+## Phase 5: The product on Postgres
+
+- **The backend** uses Postgres when `DATABASE_URL` is set and SQLite when it isn't. SQLite stays for `npm run check`, which needs no network.
+- **The agent's progress** uses `PostgresSaver` from `langgraph-checkpoint-postgres` when `DATABASE_URL` is set and `SqliteSaver` when it isn't, for both the claim graph and the improver. Each claim run still opens its own connection and closes it when it ends.
+- **Sign-in** stays the backend's own from Week 2 Day 5. RDS replaces only Supabase's database, so the `VITE_SUPABASE_*` settings aren't needed.
+- **`DATABASE_URL` in `.env`:** on the emulator the database gets a new port each time `up` creates it, so `manage.py up` writes `DATABASE_URL` into `.env` and `down` takes it out. It never prints it.
+- **The data** starts fresh with `npm run seed`. Nothing is copied from `undercover.db`.
+- **A Postgres test run:** `uv run pytest` runs the backend and agent tests on Postgres when `UNDERCOVER_TEST_DATABASE_URL` names a database, each test in its own schema. Without it they run on SQLite, as in `npm run check`.
+
+Success criteria:
+
+- [ ] The backend's and agent's tests pass on SQLite, and again on the emulator's Postgres
 - [ ] Two workers starting the same claim at once on Postgres: one succeeds and one is refused
 - [ ] No claim can be paid twice on Postgres, and a payout over $1,000 still waits for sign-off
-- [ ] `npm run seed` fills the Postgres database, and the dashboard shows the queue to a signed-in handler
-- [ ] A claim paused for sign-off resumes after the agent restarts, with its progress in Postgres
-- [ ] A run with 25 claim agents finishes without running out of database connections
+- [ ] A payout of $1,234.56 reads back as exactly $1,234.56 on Postgres
+- [ ] After `manage.py up`, `npm run seed` fills the Postgres database and the dashboard shows the queue to a signed-in handler
+- [ ] A claim paused for sign-off resumes after the agent's service restarts, with its progress in Postgres
+- [ ] A dispatch with N=25 finishes, and `pg_stat_activity` shows the most connections in use stayed under half the instance's `max_connections`, leaving room for the Lambda copies. The live run uses `MODEL_NAME=openrouter/free` and is run once
+- [ ] `manage.py down` leaves no `DATABASE_URL` in `.env`, and `git status` shows no password
 - [ ] `docs/TECH_STACK.md` and `docs/STATUS.md` describe both databases
 - [ ] `npm run check` is green
 
-## Phase 5: The Week 3 briefs and notebooks
+## Phase 6: The functions on the emulator
 
-Every lab gets the helper, and these Supabase parts go:
+`infra/lambda/` runs a Lambda package locally in AWS's Lambda image, for the emulator target only.
 
-- The `.replace(":5432/", ":6543/")` on Days 2 to 5. Port 6543 is Supabase's connection pooler, so this would break RDS.
-- The checks for `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, and both settings in the Lambda environment.
-- Supabase in the text of the briefs, the labs and the Week 3 guide. `AGENTS.md` gets its note on Week 3 updated.
+- `compose.yaml` runs one service per function from `public.ecr.aws/lambda/python:3.12`, the same Python as the functions on AWS, with the package's folder mounted read-only at `/var/task` and the function's handler and environment. Packages are built for x86-64, so on an Apple silicon Mac it runs as `linux/amd64`.
+- The adapter turns each HTTP request into a Function URL event (payload version 2.0) and the function's reply into an HTTP response. It runs in the same image and listens on `127.0.0.1` only.
+- **Reaching the database:** natively on Linux the services use the host's network, so the database is at `127.0.0.1` with the emulator's certificate, as on the laptop. In Docker they reach the local Postgres container through `host.docker.internal`. This route isn't tested yet, so the phase starts with a short trial of it under Podman, which stood in for Docker in phase 2.
+- **The database's certificate travels in the package,** on both targets: the emulator's on the emulator and AWS's RDS bundle on AWS. `infra.lambda_database_url()` gives the address the function uses, with `sslrootcert` pointing inside the package, so the emulator run checks what AWS will check.
+- The helper gains two calls:
+  - `infra.function_address(name, url, package, settings)` returns the Function URL unchanged on AWS. On the emulator it starts or restarts the local run of that package with those settings and returns the adapter's address, saying that it's a local run in AWS's Lambda image.
+  - `infra.stop_functions()` stops the local runs. `manage.py down` stops them too.
+
+Success criteria:
+
+- [ ] A small test package with psycopg, run through `function_address()` on the emulator, writes a row to the database over verified TLS, reads it back and reaches a public HTTPS site
+- [ ] Through the adapter, a request's method, path, query, headers, cookies and body reach the handler as a Function URL would send them, and its status, headers, `Set-Cookie` and body come back, shown by tests and by one live request
+- [ ] A function with `AWS_IAM` auth gives 403 to an unsigned request and to a badly signed one, and answers a request signed with the emulator's credentials
+- [ ] The Docker route passes the first criterion under Podman, or the plan records what doesn't work and the table in phase 7 says so
+- [ ] On AWS, `function_address()` returns the Function URL and starts nothing
+- [ ] After `stop_functions()` and after `manage.py down`, no container from `infra/lambda/` is running
+- [ ] The helper's tests use stand-ins, so `npm run check` needs no Docker, emulator or AWS
+- [ ] `infra/README.md` explains the local runs, and `npm run check` is green
+
+## Phase 7: The Week 3 briefs and notebooks
+
+Every AWS lab gets the helper in its Connect to AWS cell, and these Supabase parts go:
+
+- The `.replace(":5432/", ":6543/")` on Days 2 to 5. Port 6543 is Supabase's connection pooler, so this would break RDS. RDS takes the connections directly on its own port; with a connection for each request on Lambda, as the Day 2 brief asks, it needs no pooler.
+- The checks for `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, and both settings in the Lambda environment. `DATABASE_URL` in the function's environment comes from `infra.lambda_database_url()`, and the package gains the database's certificate.
+- Supabase in the text of the briefs, the labs and the Week 3 guide: the briefs' notes on the transaction pooler, `prepare_threshold` and Supabase Auth are rewritten for RDS and the backend's own sign-in. `AGENTS.md` gets its note on Week 3 updated.
+
+Where a cell calls the app's or the context layer's Function URL, its address comes from `infra.function_address()`. The Gateway and Policy cells start with `infra.needs_aws()`.
 
 | Lab | On the emulator | On AWS |
 |---|---|---|
 | Day 1 | Skipped: its plan, budget and credit checks need a real account | All |
 | Day 2 Lab 1 | Needs no AWS | Needs no AWS |
-| Day 2 Lab 2 | App on Lambda, Function URL, API key | All, with the Gateway and Policy |
-| Day 3 | Context layer on Lambda, Memory | All, with the Gateway |
-| Day 4 Labs 1 and 2 | Decided in phase 6 | All |
-| Day 5 Lab 1 | Decided in phase 6 | All |
-| Day 5 Lab 2 | Teardown of what the emulator ran | All, and a check that no database is left |
+| Day 2 Lab 2 | Part 1: the app's function created on the emulator and run locally in AWS's Lambda image, with its API key. Parts 2 and 3 stop: they need AWS | All, with the Gateway and Policy |
+| Day 3 | Parts 1 and 2: the app and the context layer, run the same way, with the IAM-signed requests. Part 4 creates the Memory. Parts 3 and 5 stop, since the agent's tools go through the Gateway | All |
+| Day 4 Labs 1 and 2 | Decided in phase 8 | All |
+| Day 5 Lab 1 | Decided in phase 8 | All |
+| Day 5 Lab 2 | Teardown of what the emulator ran, and of the local runs | All, and a check that no database is left |
 
 The `free` notebooks use Render, which can't reach the emulator. They need a hosted Postgres address in `DATABASE_URL`, so their text says so and they don't use `infra/`.
 
-- [ ] No Supabase setting or port 6543 is left in the Week 3 AWS labs, shown by a search
-- [ ] Day 2 Lab 2 runs on the emulator from the top to the Gateway: `/api/health` gives 200, a claim gives 401 without the key and 200 with it, and the claim comes from Postgres
+Success criteria:
+
+- [ ] No Supabase setting or port 6543 is left in the Week 3 AWS labs, briefs or guide, shown by a search
+- [ ] Once the Week 3 Day 2 build exists, Day 2 Lab 2 runs on the emulator from the top to the Gateway: `/api/health` gives 200, a claim gives 401 without the key and 200 with it, the claim comes from Postgres, and a handler signs in on the dashboard at the local address
 - [ ] Its Gateway and Policy cells stop on the emulator and say they need AWS
-- [ ] Day 3's Memory cells run on the emulator, and a search finds the records of the right customer only
-- [ ] Each lab's teardown leaves nothing it created on the emulator
+- [ ] Once the Week 3 Day 3 build exists, Day 3's context layer lists its tools to a signed request and refuses an unsigned one on the emulator, and its Memory is created and deleted there
+- [ ] Each lab's teardown leaves nothing it created on the emulator, and no local run
 - [ ] The notebooks are committed without outputs that hold an address, key or password
 
-## Phase 6: Runtime, and the move to AWS
+## Phase 8: Runtime, and the move to AWS
 
 First, a short trial of Day 4 Lab 1's `agentcore deploy` against the emulator. If it doesn't work, Days 4 and 5 are AWS only, and the table above says so.
 
@@ -212,7 +280,10 @@ Then the student creates the database on AWS. Claude Code creates and deletes no
 3. Set `UNDERCOVER_TARGET=aws`, run `manage.py up`, then `npm run seed`.
 4. Run the labs. After the last one, run `manage.py down`.
 
-- [ ] The trial's result is recorded in this plan and in the table in phase 5
+Success criteria:
+
+- [ ] The trial's result is recorded in this plan and in the table in phase 7
+- [ ] On AWS, `undercover-infra-policy.json` is enough for `up`, `status` and `down`, with no other permission added
 - [ ] On AWS, a connection without TLS is refused, and the app verifies the server's certificate from its Lambda package
 - [ ] On AWS, Day 2 Lab 2 runs to the end, and `ENFORCE` refuses the $4,800 payment
 - [ ] After `down`, no RDS instance or snapshot tagged `undercover` is left
@@ -224,3 +295,6 @@ Then the student creates the database on AWS. Claude Code creates and deletes no
 2. **RDS is open to the internet on AWS,** with a strong password and verified TLS. The private alternative needs a VPC and usually a NAT gateway, which costs more and adds setup to every lab.
 3. **SQLite stays after the switch,** for the tests and for running without a database server. Dropping it would leave one database to maintain, but `npm run check` would then need Postgres.
 4. **The emulator is the default target,** so reaching real AWS always takes a deliberate step.
+5. **On the emulator, functions run in AWS's Lambda image, not on the emulator's Lambda,** which can't run them. This needs Docker or Podman on Linux too, and the adapter is our own stand-in for a Function URL, so a Function URL's own behavior, such as its limits and its error pages, is only tested on AWS.
+6. **SQL stays as SQL** through SQLAlchemy Core, rather than an ORM rewrite, so the move to Postgres changes how queries run, not what they say.
+7. **`manage.py up` writes `DATABASE_URL` into `.env`,** because the emulator's database gets a new port each time. The alternative is to copy it by hand after every `up`.
