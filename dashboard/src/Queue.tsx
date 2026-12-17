@@ -3,6 +3,7 @@ import { api, type Status } from "./api";
 import { DispatchPanel } from "./DispatchPanel";
 import { DECISION_LABELS, STATUS_LABELS, label, money } from "./format";
 import { useData } from "./hooks";
+import { PageHeader } from "./PageHeader";
 import { StatusChip } from "./StatusChip";
 
 const STATES: Status[] = [
@@ -27,8 +28,31 @@ export function Queue() {
   const [n, setN] = useState(3);
   const [startError, setStartError] = useState<string>();
 
-  if (error) return <p className="alert">{error}</p>;
-  if (!claims) return <p className="muted">Loading the queue</p>;
+  if (error) {
+    return (
+      <>
+        <PageHeader
+          title="Claims queue"
+          description="Start a dispatch or open a claim to see the agent's work."
+        />
+        <p className="alert">{error}</p>
+        <button type="button" onClick={reloadClaims}>
+          Try again
+        </button>
+      </>
+    );
+  }
+  if (!claims) {
+    return (
+      <>
+        <PageHeader
+          title="Claims queue"
+          description="Start a dispatch or open a claim to see the agent's work."
+        />
+        <p className="muted">Loading the queue</p>
+      </>
+    );
+  }
 
   const startDispatch = () => {
     setStartError(undefined);
@@ -45,6 +69,10 @@ export function Queue() {
 
   return (
     <>
+      <PageHeader
+        title="Claims queue"
+        description="Start a dispatch to work the waiting claims, or open a claim to see its decision and steps."
+      />
       <section className="panel" aria-label="Start a dispatch">
         <h2>Start a dispatch</h2>
         <div className="dispatch-controls">
@@ -81,8 +109,10 @@ export function Queue() {
           </div>
         ))}
       </div>
-      <section className="panel">
-        <h2>Claims queue</h2>
+      <section className="panel" aria-label="Claims">
+        {claims.length === 0 && (
+          <p className="muted">No claims in the queue yet.</p>
+        )}
         <table>
           <thead>
             <tr>
@@ -90,10 +120,10 @@ export function Queue() {
               <th>Type</th>
               <th>Summary</th>
               <th>Submitted</th>
-              <th className="right">Claimed</th>
+              <th className="right">Claimed (USD)</th>
               <th>Status</th>
               <th>Decision</th>
-              <th className="right">Payout</th>
+              <th className="right">Payout (USD)</th>
             </tr>
           </thead>
           <tbody>

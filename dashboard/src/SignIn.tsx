@@ -32,6 +32,7 @@ export function SignIn({
         <h1>Sign in</h1>
         <p className="muted">
           Use your UnderCover email address and the shared handler password.
+          There is no sign-up.
         </p>
         <form onSubmit={submit} className="signin-form">
           <label>

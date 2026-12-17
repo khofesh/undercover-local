@@ -8,6 +8,7 @@ import {
 import { ConfirmDialog } from "./ConfirmDialog";
 import { modelCost } from "./format";
 import { useData } from "./hooks";
+import { PageHeader } from "./PageHeader";
 import {
   ProposalPanel,
   RecipeVersionList,
@@ -156,9 +157,10 @@ export function Improvement() {
   if (error) {
     return (
       <>
-        <header className="page-head">
-          <h1>Improvement</h1>
-        </header>
+        <PageHeader
+          title="Improvement"
+          description="Start a round so the improver can propose and test changes to the claim agent. Every change waits for your approval."
+        />
         <p className="alert">{error}</p>
         <button type="button" onClick={reloadRounds}>
           Try again
@@ -169,9 +171,10 @@ export function Improvement() {
   if (!rounds) {
     return (
       <>
-        <header className="page-head">
-          <h1>Improvement</h1>
-        </header>
+        <PageHeader
+          title="Improvement"
+          description="Start a round so the improver can propose and test changes to the claim agent. Every change waits for your approval."
+        />
         <p className="muted">Loading rounds and results</p>
       </>
     );
@@ -225,13 +228,10 @@ export function Improvement() {
 
   return (
     <>
-      <header className="page-head">
-        <h1>Improvement</h1>
-        <p className="muted">
-          Start a round so the improver can propose and test changes to the
-          claim agent. Every change waits for your approval.
-        </p>
-      </header>
+      <PageHeader
+        title="Improvement"
+        description="Start a round so the improver can propose and test changes to the claim agent. Every change waits for your approval."
+      />
       {actionError && <p className="alert">{actionError}</p>}
       <StartRoundPanel
         handlerName={handler.name}

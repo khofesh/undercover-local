@@ -61,8 +61,23 @@ export function Details({ claim }: Readonly<{ claim: Claim }>) {
 
 export function PolicyPanel({ policyId }: Readonly<{ policyId: string }>) {
   const load = useCallback(() => api.getPolicy(policyId), [policyId]);
-  const { data: policy } = useData(load);
-  if (!policy) return null;
+  const { data: policy, error } = useData(load);
+  if (error) {
+    return (
+      <section className="panel">
+        <h2>Policy</h2>
+        <p className="alert">{error}</p>
+      </section>
+    );
+  }
+  if (!policy) {
+    return (
+      <section className="panel">
+        <h2>Policy</h2>
+        <p className="muted">Loading the policy</p>
+      </section>
+    );
+  }
   const addOns = policy.add_on_details.map((a) => a.name).join(", ");
   return (
     <section className="panel">
@@ -94,8 +109,23 @@ export function PolicyPanel({ policyId }: Readonly<{ policyId: string }>) {
 
 export function HistoryPanel({ customerId }: Readonly<{ customerId: string }>) {
   const load = useCallback(() => api.getClaimHistory(customerId), [customerId]);
-  const { data: history } = useData(load);
-  if (!history) return null;
+  const { data: history, error } = useData(load);
+  if (error) {
+    return (
+      <section className="panel">
+        <h2>Earlier claims</h2>
+        <p className="alert">{error}</p>
+      </section>
+    );
+  }
+  if (!history) {
+    return (
+      <section className="panel">
+        <h2>Earlier claims</h2>
+        <p className="muted">Loading earlier claims</p>
+      </section>
+    );
+  }
   return (
     <section className="panel">
       <h2>Earlier claims</h2>

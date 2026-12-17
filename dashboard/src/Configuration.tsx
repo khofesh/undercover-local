@@ -2,6 +2,7 @@ import { api, type ConfigDiff, type ConfigVersion } from "./api";
 import { DiffLines } from "./Diff";
 import { label, percent } from "./format";
 import { useData } from "./hooks";
+import { PageHeader } from "./PageHeader";
 
 function scoreValue(name: string, value: number | null): string {
   if (value === null) return "Not graded";
@@ -106,6 +107,10 @@ export function Configuration() {
   if (error) {
     return (
       <>
+        <PageHeader
+          title="Configuration"
+          description="The instructions, model and reasoning effort the claim agent works from, in versions."
+        />
         <p className="alert">{error}</p>
         <button type="button" onClick={reload}>
           Try again
@@ -114,18 +119,23 @@ export function Configuration() {
     );
   }
   if (!versions) {
-    return <p className="muted">Loading the configuration</p>;
+    return (
+      <>
+        <PageHeader
+          title="Configuration"
+          description="The instructions, model and reasoning effort the claim agent works from, in versions."
+        />
+        <p className="muted">Loading the configuration</p>
+      </>
+    );
   }
   const current = versions.find((version) => version.current) ?? versions.at(0);
   return (
     <>
-      <header className="page-head">
-        <h1>Configuration</h1>
-        <p className="muted">
-          The instructions, model and reasoning effort the claim agent works
-          from, in versions.
-        </p>
-      </header>
+      <PageHeader
+        title="Configuration"
+        description="The instructions, model and reasoning effort the claim agent works from, in versions."
+      />
       {!current ? (
         <p className="muted">No configuration versions yet.</p>
       ) : (

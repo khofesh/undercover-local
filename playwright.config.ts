@@ -18,9 +18,15 @@ export default defineConfig({
   use: { baseURL: "http://localhost:5174" },
   webServer: [
     {
+      command: "node e2e/judge-stub.mjs",
+      url: "http://127.0.0.1:8004/health",
+      reuseExistingServer: false,
+    },
+    {
       command: "node e2e/agent-stub.mjs",
       url: "http://127.0.0.1:8003/health",
       reuseExistingServer: false,
+      env: { UNDERCOVER_BACKEND: "http://127.0.0.1:8100" },
     },
     {
       command: "uv run -m uvicorn backend.main:app --port 8100",
@@ -31,6 +37,8 @@ export default defineConfig({
         UNDERCOVER_CHECKPOINTS: checkpoints,
         UNDERCOVER_AGENT: "http://127.0.0.1:8003",
         HANDLER_PASSWORD: "e2e-handler-password-123",
+        OPENROUTER_JUDGE_URL: "http://127.0.0.1:8004",
+        OPENROUTER_API_KEY: "e2e-key",
       },
     },
     {

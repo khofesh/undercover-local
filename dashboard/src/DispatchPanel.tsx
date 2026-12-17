@@ -60,7 +60,12 @@ export function DispatchPanel({
     <section className="panel" aria-label="Dispatch">
       <h2>Dispatch</h2>
       {dispatch === undefined && <p className="muted">Loading the dispatch</p>}
-      {dispatch === null && <p className="muted">No dispatch yet</p>}
+      {dispatch === null && (
+        <>
+          <p className="muted">No dispatch yet</p>
+          <p className="muted">Choose N above and start a dispatch.</p>
+        </>
+      )}
       {dispatch && (
         <>
           <dl className="run-meta">
@@ -92,7 +97,7 @@ export function DispatchPanel({
                   <th>Summary</th>
                   <th>Status</th>
                   <th>Decision</th>
-                  <th className="right">Payout</th>
+                  <th className="right">Payout (USD)</th>
                 </tr>
               </thead>
               <tbody>

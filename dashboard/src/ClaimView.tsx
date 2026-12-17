@@ -29,8 +29,29 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
     setLive(changing(claim));
   }
 
-  if (error) return <p className="alert">{error}</p>;
-  if (!claim) return <p className="muted">Loading the claim</p>;
+  if (error) {
+    return (
+      <>
+        <div className="claim-head page-head">
+          <h1 className="mono">{claimId}</h1>
+        </div>
+        <p className="alert">{error}</p>
+        <button type="button" onClick={reload}>
+          Try again
+        </button>
+      </>
+    );
+  }
+  if (!claim) {
+    return (
+      <>
+        <div className="claim-head page-head">
+          <h1 className="mono">{claimId}</h1>
+        </div>
+        <p className="muted">Loading the claim</p>
+      </>
+    );
+  }
 
   const runAgent = () => {
     setRunError(undefined);
@@ -44,8 +65,13 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
 
   return (
     <>
-      <div className="claim-head">
-        <h1 className="mono">{claim.claim_id}</h1>
+      <div className="claim-head page-head">
+        <div>
+          <h1 className="mono">{claim.claim_id}</h1>
+          <p className="muted">
+            The claim, the agent&apos;s decision and its work.
+          </p>
+        </div>
         <StatusChip status={claim.status} />
         <span>{claim.summary}</span>
         <div className="actions">

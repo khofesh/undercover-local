@@ -15,6 +15,7 @@ import {
   percent,
 } from "./format";
 import { useData } from "./hooks";
+import { PageHeader } from "./PageHeader";
 
 const AGENT_COUNTS = Array.from({ length: 25 }, (_, index) => index + 1);
 
@@ -49,7 +50,7 @@ function EvaluationRow({ evaluation }: Readonly<{ evaluation: Evaluation }>) {
         {SET_LABELS[evaluation.set_name]}
         {evaluation.tiny ? " (tiny)" : ""}
       </td>
-      <td className="mono">{evaluation.n}</td>
+      <td className="right mono">{evaluation.n}</td>
       <td className="mono">{evaluation.model}</td>
       <td>{evaluation.reasoning_effort}</td>
       {cells.map((value, index) => (
@@ -84,6 +85,10 @@ export function Scoreboard() {
 
   return (
     <>
+      <PageHeader
+        title="Scoreboard"
+        description="Evaluate the claim agent on the evaluation and held-out sets and compare the measures."
+      />
       <section className="panel" aria-label="Start an evaluation">
         <h2>Start an evaluation</h2>
         <div className="dispatch-controls">
@@ -135,12 +140,24 @@ export function Scoreboard() {
         </div>
         {startError && <p className="alert">{startError}</p>}
       </section>
-      {error && <p className="alert">{error}</p>}
+      {error && (
+        <>
+          <p className="alert">{error}</p>
+          <button type="button" onClick={reload}>
+            Try again
+          </button>
+        </>
+      )}
       <section className="panel" aria-label="Evaluations">
-        <h2>Scoreboard</h2>
+        <h2>Evaluations</h2>
         {!evaluations && !error && <p className="muted">Loading evaluations</p>}
         {evaluations?.length === 0 && (
-          <p className="muted">No evaluations yet</p>
+          <>
+            <p className="muted">No evaluations yet</p>
+            <p className="muted">
+              Start an evaluation above to see its measures here.
+            </p>
+          </>
         )}
         {evaluations && evaluations.length > 0 && (
           <table>
@@ -149,15 +166,15 @@ export function Scoreboard() {
                 <th>Evaluation</th>
                 <th>Status</th>
                 <th>Set</th>
-                <th>N</th>
+                <th className="right">N</th>
                 <th>Model</th>
                 <th>Effort</th>
-                <th className="right">Decision accuracy</th>
-                <th className="right">Accuracy</th>
-                <th className="right">Grade</th>
-                <th className="right">Cost of mistakes</th>
-                <th className="right">Straight through</th>
-                <th className="right">Cost per claim</th>
+                <th className="right">Decision accuracy (%)</th>
+                <th className="right">Accuracy (%)</th>
+                <th className="right">Grade (0-3)</th>
+                <th className="right">Cost of mistakes (USD)</th>
+                <th className="right">Straight through (%)</th>
+                <th className="right">Cost per claim (USD)</th>
                 <th className="right">Time per claim</th>
                 <th className="right">Run time</th>
               </tr>

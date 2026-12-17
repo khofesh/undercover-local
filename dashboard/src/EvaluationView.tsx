@@ -12,6 +12,7 @@ import {
   yesNo,
 } from "./format";
 import { useData } from "./hooks";
+import { PageHeader } from "./PageHeader";
 
 function ClaimRow({ claim }: Readonly<{ claim: EvaluationClaim }>) {
   return (
@@ -70,10 +71,33 @@ export function EvaluationView({
     () => api.getEvaluation(evaluationId),
     [evaluationId],
   );
-  const { data: evaluation, error } = useData(load, 3000);
+  const { data: evaluation, error, reload } = useData(load, 3000);
 
-  if (error) return <p className="alert">{error}</p>;
-  if (!evaluation) return <p className="muted">Loading the evaluation</p>;
+  if (error) {
+    return (
+      <>
+        <PageHeader
+          title="Evaluation"
+          description="The measures and each claim's result for one evaluation run."
+        />
+        <p className="alert">{error}</p>
+        <button type="button" onClick={reload}>
+          Try again
+        </button>
+      </>
+    );
+  }
+  if (!evaluation) {
+    return (
+      <>
+        <PageHeader
+          title="Evaluation"
+          description="The measures and each claim's result for one evaluation run."
+        />
+        <p className="muted">Loading the evaluation</p>
+      </>
+    );
+  }
 
   const { measures } = evaluation;
   return (
@@ -81,8 +105,11 @@ export function EvaluationView({
       <p>
         <a href="#/scoreboard">Back to the scoreboard</a>
       </p>
+      <PageHeader
+        title="Evaluation"
+        description="The measures and each claim's result for one evaluation run."
+      />
       <div className="claim-head">
-        <h1>Evaluation</h1>
         <span className="mono">{evaluation.evaluation_id}</span>
         <span className={`chip chip-run-${evaluation.status}`}>
           {RUN_STATUS_LABELS[evaluation.status]}
@@ -133,14 +160,14 @@ export function EvaluationView({
             <tr>
               <th>Claim</th>
               <th>Handler</th>
-              <th className="right">Handler payout</th>
+              <th className="right">Handler payout (USD)</th>
               <th>Agent</th>
-              <th className="right">Agent payout</th>
+              <th className="right">Agent payout (USD)</th>
               <th>Reason</th>
               <th>Grade</th>
               <th>Same grounds</th>
               <th>Same section</th>
-              <th className="right">Cost</th>
+              <th className="right">Cost (USD)</th>
               <th className="right">Time</th>
               <th>Result</th>
             </tr>

@@ -206,6 +206,107 @@ test("the claim configuration is read only", async ({ page }) => {
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });
 
+test("approving a waiting proposal creates a configuration version", async ({
+  page,
+  request,
+}) => {
+  const created = await request.post("/api/rounds/service", {
+    data: { thread_id: "e2e-thread", started_by: "Dana Whitfield" },
+  });
+  expect(created.ok()).toBe(true);
+  const round = (await created.json()) as { round_id: string };
+  const saved = await request.post(
+    `/api/rounds/service/${round.round_id}/proposal`,
+    {
+      data: {
+        proposal_kind: "change",
+        stage: "change_waiting",
+        proposal: {
+          instructions: "Add a general rule for delayed flights.",
+          model: "openai/gpt-6-luna",
+          reasoning_effort: "low",
+          reason: "Clearer rule for delays.",
+        },
+      },
+    },
+  );
+  expect(saved.ok()).toBe(true);
+
+  await page.goto("/#/improvement");
+  await expect(
+    page.getByRole("heading", { name: "Improvement" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Change waiting for approval" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Change diff")).toContainText(
+    "+Add a general rule for delayed flights.",
+  );
+  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Approve proposal" }).click();
+  await expect
+    .poll(async () => {
+      const response = await request.get("/api/config/versions");
+      const versions = (await response.json()) as { version: number }[];
+      return versions.length;
+    })
+    .toBeGreaterThan(1);
+
+  await page.goto("/#/configuration");
+  await expect(
+    page.getByRole("heading", { name: "Configuration" }),
+  ).toBeVisible();
+  await expect(page.getByRole("article", { name: "Version 2" })).toContainText(
+    "Add a general rule for delayed flights.",
+  );
+});
+
+test("a signed-in handler changes a setting", async ({ page, request }) => {
+  await page.goto("/#/settings");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  const panel = page.getByRole("region", { name: "Approval limit panel" });
+  await panel.getByLabel("Approval limit").fill("900");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Change Approval limit?" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Save change" }).click();
+  await expect
+    .poll(async () => {
+      const response = await request.get("/api/settings");
+      const settings = (await response.json()) as { approval_limit: number };
+      return settings.approval_limit;
+    })
+    .toBe(900);
+  await expect(panel.getByLabel("Approval limit")).toHaveValue("900");
+  await expect(
+    page.getByRole("region", { name: "Settings history panel" }),
+  ).toContainText("Dana Whitfield");
+});
+
+test("the theme switch persists in the browser", async ({ page }) => {
+  await page.goto("/#/settings");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  await appearance.selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("combobox", { name: "Appearance" })).toHaveValue(
+    "dark",
+  );
+  await page
+    .getByRole("combobox", { name: "Appearance" })
+    .selectOption("light");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page
+    .getByRole("combobox", { name: "Appearance" })
+    .selectOption("system");
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+});
+
 test("an evaluation appears on the scoreboard and links to its copy page", async ({
   page,
   request,
@@ -327,7 +428,9 @@ test("an evaluation appears on the scoreboard and links to its copy page", async
   await expect(row).toContainText("0.8s");
   await link.click();
   await expect(page).toHaveURL(new RegExp(`#/scoreboard/${run.run_id}$`));
-  await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Evaluation", exact: true }),
+  ).toBeVisible();
   const copyLink = page.getByRole("link", { name: first });
   await expect(copyLink).toBeVisible();
   const missRow = page.locator("tr", { has: copyLink });

@@ -3,6 +3,7 @@ import { api, type SettingMeta, type Settings as SettingsData } from "./api";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { label } from "./format";
 import { useData } from "./hooks";
+import { PageHeader } from "./PageHeader";
 import { useHandler } from "./session";
 import { applyTheme, storedTheme, type ThemeChoice } from "./theme";
 
@@ -175,8 +176,8 @@ function ModelsPanel({ settings }: Readonly<{ settings: SettingsData }>) {
           <tr>
             <th>Model</th>
             <th>Reasoning efforts</th>
-            <th className="right">Input price</th>
-            <th className="right">Output price</th>
+            <th className="right">Input price (USD per million tokens)</th>
+            <th className="right">Output price (USD per million tokens)</th>
           </tr>
         </thead>
         <tbody>
@@ -351,13 +352,10 @@ function SettingsForm({
 
   return (
     <>
-      <header className="page-head">
-        <h1>Settings</h1>
-        <p className="muted">
-          The rules the platform and the improver work to. Changes are recorded
-          with who made them and when.
-        </p>
-      </header>
+      <PageHeader
+        title="Settings"
+        description="The rules the platform and the improver work to. Changes are recorded with who made them and when."
+      />
       {!canEdit && (
         <p className="notice">
           {handler.name} cannot change settings. Only a handler who can sign off
@@ -375,7 +373,12 @@ function SettingsForm({
       <section className="panel" aria-label="Settings history panel">
         <h2>Change history</h2>
         {settings.history.length === 0 ? (
-          <p className="muted">No settings have been changed yet.</p>
+          <>
+            <p className="muted">No settings have been changed yet.</p>
+            <p className="muted">
+              Change a setting above to add a record here.
+            </p>
+          </>
         ) : (
           <table>
             <thead>
@@ -422,9 +425,10 @@ export function Settings() {
   if (error) {
     return (
       <>
-        <header className="page-head">
-          <h1>Settings</h1>
-        </header>
+        <PageHeader
+          title="Settings"
+          description="The rules the platform and the improver work to. Changes are recorded with who made them and when."
+        />
         <p className="alert">{error}</p>
         <button type="button" onClick={reload}>
           Try again
@@ -435,9 +439,10 @@ export function Settings() {
   if (!settings) {
     return (
       <>
-        <header className="page-head">
-          <h1>Settings</h1>
-        </header>
+        <PageHeader
+          title="Settings"
+          description="The rules the platform and the improver work to. Changes are recorded with who made them and when."
+        />
         <p className="muted">Loading settings</p>
       </>
     );
