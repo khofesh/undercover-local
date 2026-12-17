@@ -1,6 +1,6 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, the agent service and the dashboard. `npm run seed` empties the backend database and reloads the queue from `data/` while `npm run dev` is running.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, the agent service and the dashboard. `npm run seed` empties the backend database, resets configuration and recipe to version 1, empties rounds and signs everyone out, then reloads the queue, settings, handlers and reference data from `data/` while `npm run dev` is running.
 
 `npm run check` runs every check:
 
@@ -31,7 +31,7 @@ When the last phase is done, run `npm run check` and report the results.
 
 ## Rules
 
-- Add tests with each change. Tests never call a model and never load `.env`; use a stub model and isolated test databases and checkpoints.
+- Add tests with each change. Tests never call a model or the real judge and never load `.env`; use a stub or stand-in judge and isolated test databases and checkpoints.
 - Outside a plan, commit each change once you have checked it.
 - Run `npm run check` before you hand work over.
 - Never use `git commit --no-verify`.
