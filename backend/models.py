@@ -414,6 +414,7 @@ class EvaluationMeasures(BaseModel):
     model_cost_per_claim: float
     time_per_claim: float
     run_time: float
+    grade: float | None
 
 
 class Evaluation(BaseModel):
@@ -427,6 +428,7 @@ class Evaluation(BaseModel):
     started_at: str
     finished_at: str | None
     version: int | None
+    judge_cost: float
     measures: EvaluationMeasures
 
 
@@ -443,6 +445,12 @@ class EvaluationClaim(BaseModel):
     seconds: float
     right: bool
     mistake_cost: float
+    grade: float | None
+    letter: str | None
+    same_grounds: float | None
+    same_section: float | None
+    graded: bool
+    judge_cost: float
 
 
 class EvaluationDetail(Evaluation):

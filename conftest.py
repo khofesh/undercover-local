@@ -40,5 +40,7 @@ def sign_in(client):
 
 @pytest.fixture(autouse=True)
 def no_tracing(monkeypatch):
-    """Keep every test's traces out of Langfuse."""
+    """Keep every test's traces out of Langfuse and models off the real APIs."""
     monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("MODEL_NAME", raising=False)

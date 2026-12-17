@@ -230,9 +230,12 @@ export function evaluation(overrides: Partial<Evaluation> = {}): Evaluation {
     reasoning_effort: "low",
     started_at: "2026-11-27 10:00:00",
     finished_at: "2026-11-27 10:02:05",
+    version: 1,
+    judge_cost: 0,
     measures: {
       decision_accuracy: 0.8,
       accuracy: 0.75,
+      grade: null,
       cost_of_mistakes: 1652,
       straight_through: 1,
       model_cost_per_claim: 0.03,
@@ -259,6 +262,12 @@ export function evaluationClaim(
     seconds: 1.5,
     right: true,
     mistake_cost: 0,
+    grade: null,
+    letter: null,
+    same_grounds: null,
+    same_section: null,
+    graded: false,
+    judge_cost: 0,
     ...overrides,
   };
 }

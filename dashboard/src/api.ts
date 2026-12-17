@@ -123,6 +123,7 @@ export interface Dispatch {
 export interface EvaluationMeasures {
   decision_accuracy: number;
   accuracy: number;
+  grade: number | null;
   cost_of_mistakes: number;
   straight_through: number;
   model_cost_per_claim: number;
@@ -140,6 +141,8 @@ export interface Evaluation {
   reasoning_effort: string;
   started_at: string;
   finished_at: string | null;
+  version: number | null;
+  judge_cost: number;
   measures: EvaluationMeasures;
 }
 
@@ -156,6 +159,12 @@ export interface EvaluationClaim {
   seconds: number;
   right: boolean;
   mistake_cost: number;
+  grade: number | null;
+  letter: string | null;
+  same_grounds: number | null;
+  same_section: number | null;
+  graded: boolean;
+  judge_cost: number;
 }
 
 export interface EvaluationDetail extends Evaluation {

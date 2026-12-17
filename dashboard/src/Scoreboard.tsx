@@ -9,6 +9,7 @@ import {
   RUN_STATUS_LABELS,
   SET_LABELS,
   duration,
+  grade,
   modelCost,
   money,
   percent,
@@ -21,6 +22,7 @@ function measureCells(measures: EvaluationMeasures) {
   return [
     percent(measures.decision_accuracy),
     percent(measures.accuracy),
+    grade(measures.grade),
     money(measures.cost_of_mistakes),
     percent(measures.straight_through),
     modelCost(measures.model_cost_per_claim),
@@ -152,6 +154,7 @@ export function Scoreboard() {
                 <th>Effort</th>
                 <th className="right">Decision accuracy</th>
                 <th className="right">Accuracy</th>
+                <th className="right">Grade</th>
                 <th className="right">Cost of mistakes</th>
                 <th className="right">Straight through</th>
                 <th className="right">Cost per claim</th>

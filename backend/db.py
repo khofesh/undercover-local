@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS runs (
     status TEXT NOT NULL,
     started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at TEXT,
-    version INTEGER
+    version INTEGER,
+    judge_cost REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS run_claims (
     run_id TEXT NOT NULL REFERENCES runs,
@@ -111,7 +112,21 @@ CREATE TABLE IF NOT EXISTS eval_decisions (
     decision TEXT NOT NULL,
     payout REAL NOT NULL,
     tiny INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    reference TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (set_name, claim_id)
+);
+CREATE TABLE IF NOT EXISTS judgments (
+    run_id TEXT NOT NULL REFERENCES runs,
+    claim_id TEXT NOT NULL REFERENCES claims,
+    grade REAL,
+    letter TEXT,
+    same_grounds REAL,
+    same_section REAL,
+    graded INTEGER NOT NULL DEFAULT 0,
+    judge_cost REAL NOT NULL DEFAULT 0,
+    probabilities TEXT,
+    PRIMARY KEY (run_id, claim_id)
 );
 CREATE TABLE IF NOT EXISTS handlers (
     handler_id TEXT PRIMARY KEY,
@@ -265,6 +280,37 @@ def connection() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    """Return a table's existing column names."""
+    return {
+        row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+
+
+def add_columns(
+    conn: sqlite3.Connection, table: str, specs: tuple[tuple[str, str], ...]
+) -> None:
+    """Add any missing columns to an existing table."""
+    existing = columns(conn, table)
+    for column, ddl in specs:
+        if existing and column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
+def retire_old_runs(conn: sqlite3.Connection) -> None:
+    """Replace a pre-swarm runs table, or add its newer columns."""
+    run_columns = columns(conn, "runs")
+    if "kind" not in run_columns:
+        conn.execute("DROP TABLE IF EXISTS run_claims")
+        conn.execute("DROP TABLE runs")
+        return
+    add_columns(
+        conn,
+        "runs",
+        (("version", "INTEGER"), ("judge_cost", "REAL NOT NULL DEFAULT 0")),
+    )
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     """Bring an existing database up to the current schema."""
     tables = {
@@ -275,35 +321,39 @@ def migrate(conn: sqlite3.Connection) -> None:
     }
     conn.execute("DROP TABLE IF EXISTS todos")
     if "runs" in tables:
-        run_columns = {
-            row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()
-        }
-        if "kind" not in run_columns:
-            conn.execute("DROP TABLE IF EXISTS run_claims")
-            conn.execute("DROP TABLE runs")
-        elif "version" not in run_columns:
-            conn.execute("ALTER TABLE runs ADD COLUMN version INTEGER")
-    claim_columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(claims)").fetchall()
-    }
-    for column in ("thread_id", "original_claim_id", "evaluation_id"):
-        if claim_columns and column not in claim_columns:
-            conn.execute(f"ALTER TABLE claims ADD COLUMN {column} TEXT")
-    payment_columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(payments)").fetchall()
-    }
-    for column in ("handler_id", "handler_name", "signed_off_at"):
-        if payment_columns and column not in payment_columns:
-            conn.execute(f"ALTER TABLE payments ADD COLUMN {column} TEXT")
-    decision_columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(decisions)").fetchall()
-    }
-    for column, ddl in (
-        ("needs_signoff", "INTEGER NOT NULL DEFAULT 0"),
-        ("approval_limit", "REAL"),
-    ):
-        if decision_columns and column not in decision_columns:
-            conn.execute(f"ALTER TABLE decisions ADD COLUMN {column} {ddl}")
+        retire_old_runs(conn)
+    add_columns(
+        conn,
+        "claims",
+        tuple(
+            (column, "TEXT")
+            for column in ("thread_id", "original_claim_id", "evaluation_id")
+        ),
+    )
+    add_columns(
+        conn,
+        "payments",
+        tuple(
+            (column, "TEXT")
+            for column in ("handler_id", "handler_name", "signed_off_at")
+        ),
+    )
+    add_columns(
+        conn,
+        "decisions",
+        (
+            ("needs_signoff", "INTEGER NOT NULL DEFAULT 0"),
+            ("approval_limit", "REAL"),
+        ),
+    )
+    add_columns(
+        conn,
+        "eval_decisions",
+        (
+            ("reason", "TEXT NOT NULL DEFAULT ''"),
+            ("reference", "TEXT NOT NULL DEFAULT ''"),
+        ),
+    )
     conn.executescript(SCHEMA)
 
 
@@ -419,7 +469,8 @@ def seed(conn: sqlite3.Connection) -> None:
     ):
         conn.executemany(
             "INSERT INTO eval_decisions"
-            " (set_name, claim_id, decision, payout, tiny) VALUES (?, ?, ?, ?, ?)",
+            " (set_name, claim_id, decision, payout, tiny, reason, reference)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     set_name,
@@ -427,6 +478,8 @@ def seed(conn: sqlite3.Connection) -> None:
                     decision["decision"],
                     decision["payout"],
                     int(decision["tiny"]),
+                    decision["reason"],
+                    decision["reference"],
                 )
                 for decision in load(name)
             ],

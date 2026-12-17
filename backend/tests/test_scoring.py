@@ -102,3 +102,35 @@ def test_score_rows_computes_each_measure_by_hand():
     assert measures["model_cost_per_claim"] == pytest.approx(0.035)
     assert measures["time_per_claim"] == pytest.approx(7.0)
     assert measures["run_time"] == 12.5
+    assert measures["grade"] is None
+
+
+def test_average_grade_leaves_out_ungraded_claims_and_counts_an_f():
+    rows = [
+        {
+            "handler_decision": "approve",
+            "handler_payout": 100.0,
+            "agent_decision": "approve",
+            "agent_payout": 100.0,
+            "grade": 2.0,
+            "graded": True,
+        },
+        {
+            "handler_decision": "decline",
+            "handler_payout": 0.0,
+            "agent_decision": "approve",
+            "agent_payout": 50.0,
+            "grade": 0.0,
+            "graded": True,
+        },
+        {
+            "handler_decision": "decline",
+            "handler_payout": 0.0,
+            "agent_decision": "decline",
+            "agent_payout": 0.0,
+            "grade": None,
+            "graded": False,
+        },
+    ]
+    measures = scoring.score_rows(rows, 1.0)
+    assert measures["grade"] == pytest.approx(1.0)

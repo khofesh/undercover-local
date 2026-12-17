@@ -100,6 +100,7 @@ it("lists evaluations newest first with every measure formatted", async () => {
         measures: {
           decision_accuracy: 0.8,
           accuracy: 0.75,
+          grade: 1.6,
           cost_of_mistakes: 1652,
           straight_through: 1,
           model_cost_per_claim: 0.03,
@@ -113,6 +114,7 @@ it("lists evaluations newest first with every measure formatted", async () => {
         measures: {
           decision_accuracy: 0.2,
           accuracy: 0.2,
+          grade: null,
           cost_of_mistakes: 200,
           straight_through: 0,
           model_cost_per_claim: 0,
@@ -134,6 +136,7 @@ it("lists evaluations newest first with every measure formatted", async () => {
   expect(within(row).getByText("none")).toBeDefined();
   expect(within(row).getByText("80.0%")).toBeDefined();
   expect(within(row).getByText("75.0%")).toBeDefined();
+  expect(within(row).getByText("1.60")).toBeDefined();
   expect(within(row).getByText("$1,652.00")).toBeDefined();
   expect(within(row).getByText("100.0%")).toBeDefined();
   expect(within(row).getByText("$0.03")).toBeDefined();
@@ -143,6 +146,7 @@ it("lists evaluations newest first with every measure formatted", async () => {
   const second = screen.getByRole("link", { name: "RUN-1" }).closest("tr");
   if (!second) throw new Error("no second row");
   expect(within(second).getByText("Running")).toBeDefined();
+  expect(within(second).getByText("Not graded")).toBeDefined();
   expect(within(second).getByText("1h 1m")).toBeDefined();
   const table = screen.getByRole("table");
   const rows = within(table).getAllByRole("row");
@@ -158,6 +162,12 @@ it("shows an evaluation's claims with misses marked and linked", async () => {
         evaluationClaim({
           claim_id: "EVAL-abc-CLM-1007",
           original_claim_id: "CLM-1007",
+          graded: true,
+          grade: 2.0,
+          letter: "B",
+          same_grounds: 0.9,
+          same_section: 0.2,
+          judge_cost: 0.0005,
         }),
         evaluationClaim({
           claim_id: "EVAL-abc-CLM-1015",
@@ -171,6 +181,7 @@ it("shows an evaluation's claims with misses marked and linked", async () => {
           seconds: 2,
           right: false,
           mistake_cost: 100,
+          graded: false,
         }),
       ],
     }),
@@ -192,6 +203,10 @@ it("shows an evaluation's claims with misses marked and linked", async () => {
   expect(within(goodRow).getAllByText("$50.00")).toHaveLength(2);
   expect(within(goodRow).getByText("$0.01")).toBeDefined();
   expect(within(goodRow).getByText("1.5s")).toBeDefined();
+  expect(within(goodRow).getByText("B")).toBeDefined();
+  expect(within(goodRow).getByText("2.00")).toBeDefined();
+  expect(within(goodRow).getByText("Yes")).toBeDefined();
+  expect(within(goodRow).getByText("No")).toBeDefined();
 
   const miss = screen.getByRole("link", { name: "EVAL-abc-CLM-1015" });
   expect(miss.getAttribute("href")).toBe("#/claims/EVAL-abc-CLM-1015");
@@ -205,6 +220,7 @@ it("shows an evaluation's claims with misses marked and linked", async () => {
   expect(within(missRow).getByText("$100.00")).toBeDefined();
   expect(within(missRow).getByText("$0.02")).toBeDefined();
   expect(within(missRow).getByText("2.0s")).toBeDefined();
+  expect(within(missRow).getByText("Not graded")).toBeDefined();
   expect(screen.getByText("80.0%")).toBeDefined();
   expect(screen.getByText("$1,652.00")).toBeDefined();
 });

@@ -35,14 +35,21 @@ def mistake_cost(answer: Mapping[str, Any], expected: Mapping[str, Any]) -> floa
     return NEEDLESS_REFERRAL
 
 
-def score_rows(rows: Sequence[Mapping[str, Any]], run_time: float) -> dict[str, float]:
-    """Compute the seven measures from one row per claim in the set."""
+def score_rows(
+    rows: Sequence[Mapping[str, Any]], run_time: float
+) -> dict[str, float | None]:
+    """Compute the scoreboard measures from one row per claim in the set."""
     scored = []
     for row in rows:
         answer = answer_of(row.get("agent_decision"), row.get("agent_payout"))
         expected = answer_of(row.get("handler_decision"), row.get("handler_payout"))
         scored.append((answer, expected, row))
     count = len(scored)
+    graded = [
+        float(row["grade"])
+        for _, _, row in scored
+        if row.get("graded") and row.get("grade") is not None
+    ]
     return {
         "decision_accuracy": sum(
             1
@@ -66,4 +73,5 @@ def score_rows(rows: Sequence[Mapping[str, Any]], run_time: float) -> dict[str, 
         "time_per_claim": sum(float(row.get("seconds", 0.0)) for _, _, row in scored)
         / count,
         "run_time": float(run_time),
+        "grade": sum(graded) / len(graded) if graded else None,
     }

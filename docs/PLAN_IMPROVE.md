@@ -67,12 +67,12 @@ Replace the fixed instructions and model with versioned configuration records. S
 
 Add `reason` and `reference` to `eval_decisions` from `data/evals/`, and add `backend/judge.py` with the lab's Jev rubric and three questions. Grade an evaluation's claims in parallel as part of finishing it: each call times out after 10 seconds with SDK retries off, so finishing stays under 20 seconds. The state is the handler's decision, reason and reference beside the agent's decision, reason and section. The score is Jev's `score`; the letter is the level with the highest probability, never the score rounded; keep the two checks as probabilities for the page and show them as yes or no. A claim the agent did not decide gets an F without asking the judge. A claim the judge could not grade shows as not graded and is left out of the average. The judge's cost is stored with the evaluation separately from claim model cost. With `MODEL_NAME` set, the judge is not called and claims show as not graded. The endpoint address is read once from the environment and passed as `server_url` on each call; tests point it at a stand-in judge.
 
-- [ ] `eval_decisions` stores `reason` and `reference`; seeding loads them for both sets; claim operations still never read them.
-- [ ] `backend/judge.py` contains the only Jev call, using `openrouter` Decisions with `server_url` read once from the environment; it holds the lab's three questions, rubric and grades.
-- [ ] Finishing an evaluation grades its claims in parallel within the 10-second per-call timeout and retries off; stdlib tests with a stub judge check that the letter is the most likely level (not rounded score), an undecided claim is graded F without calling the judge, an ungraded claim is left out of the average, and judge cost is recorded apart from claim cost.
-- [ ] Scoreboard adds the average grade beside the other measures; an evaluation's page shows each claim's grade with the two checks shown as yes or no, and `not graded` where applicable.
-- [ ] Free-model mode (`MODEL_NAME` set) skips the judge and shows claims as not graded; tests never call a model or the real judge.
-- [ ] `npm run check:python` and `npm run check:ts` pass.
+- [x] `eval_decisions` stores `reason` and `reference`; seeding loads them for both sets; claim operations still never read them.
+- [x] `backend/judge.py` contains the only Jev call, using `openrouter` Decisions with `server_url` read once from the environment; it holds the lab's three questions, rubric and grades.
+- [x] Finishing an evaluation grades its claims in parallel within the 10-second per-call timeout and retries off; stdlib tests with a stub judge check that the letter is the most likely level (not rounded score), an undecided claim is graded F without calling the judge, an ungraded claim is left out of the average, and judge cost is recorded apart from claim cost.
+- [x] Scoreboard adds the average grade beside the other measures; an evaluation's page shows each claim's grade with the two checks shown as yes or no, and `not graded` where applicable.
+- [x] Free-model mode (`MODEL_NAME` set) skips the judge and shows claims as not graded; tests never call a model or the real judge.
+- [x] `npm run check:python` and `npm run check:ts` pass.
 
 ## Phase 4: The improver and rounds
 

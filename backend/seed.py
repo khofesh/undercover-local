@@ -7,6 +7,7 @@ TABLES = (
     "settings_history",
     "settings",
     "config_versions",
+    "judgments",
     "model_calls",
     "claim_work",
     "run_claims",

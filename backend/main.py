@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 
 from agent import claim
-from backend import agent_service, auth, db, scoring, versions
+from backend import agent_service, auth, db, judge, scoring, versions
 from backend import settings as settings_store
 from backend.models import (
     AwaitingPayout,
@@ -495,9 +495,67 @@ def set_run_claims(run_id: str, claims: RunClaimsIn, conn: Conn) -> Run:
         return run_record(conn, run_id)
 
 
+def grade_rows_for(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.Row]:
+    """Return an evaluation's copies beside their handler answer key for grading."""
+    return conn.execute(
+        "SELECT c.claim_id,"
+        " d.decision AS agent_decision, d.reason AS agent_reason,"
+        " d.policy_section AS agent_section,"
+        " ed.decision AS handler_decision, ed.reason AS handler_reason,"
+        " ed.reference AS handler_reference"
+        " FROM run_claims rc"
+        " JOIN claims c ON c.claim_id = rc.claim_id"
+        " LEFT JOIN decisions d ON d.claim_id = c.claim_id"
+        " JOIN eval_decisions ed ON ed.set_name = ?"
+        "   AND ed.claim_id = c.original_claim_id"
+        " WHERE rc.run_id = ? ORDER BY rc.position",
+        (run["set_name"], run["run_id"]),
+    ).fetchall()
+
+
+def save_judgments(
+    conn: sqlite3.Connection, run_id: str, grades: dict[str, dict[str, Any]]
+) -> None:
+    """Store an evaluation's grades and its judge cost."""
+    for claim_id, result in grades.items():
+        conn.execute(
+            "INSERT OR REPLACE INTO judgments"
+            " (run_id, claim_id, grade, letter, same_grounds, same_section,"
+            " graded, judge_cost, probabilities)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                claim_id,
+                result["grade"],
+                result["letter"],
+                result["same_grounds"],
+                result["same_section"],
+                int(result["graded"]),
+                result["judge_cost"],
+                result["probabilities"],
+            ),
+        )
+    total = conn.execute(
+        "SELECT COALESCE(SUM(judge_cost), 0) FROM judgments WHERE run_id = ?",
+        (run_id,),
+    ).fetchone()[0]
+    conn.execute(
+        "UPDATE runs SET judge_cost = ? WHERE run_id = ?", (float(total), run_id)
+    )
+
+
 @app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
 def finish_run(run_id: str, finish: FinishIn, conn: Conn) -> Run:
-    """Finish or stop a run and record when it ended."""
+    """Finish or stop a run, grading an evaluation as it finishes."""
+    run = find(conn, "runs", "run_id", run_id)
+    grades: dict[str, dict[str, Any]] | None = None
+    if finish.status == "finished" and run["kind"] == "evaluation":
+        existing = conn.execute(
+            "SELECT COUNT(*) FROM judgments WHERE run_id = ?", (run_id,)
+        ).fetchone()[0]
+        if existing == 0:
+            rows = grade_rows_for(conn, run)
+            grades = judge.grade_rows(rows, bool(settings_store.free_model()))
     with db.immediate(conn):
         find(conn, "runs", "run_id", run_id)
         conn.execute(
@@ -505,6 +563,8 @@ def finish_run(run_id: str, finish: FinishIn, conn: Conn) -> Run:
             " WHERE run_id = ?",
             (finish.status, run_id),
         )
+        if grades is not None:
+            save_judgments(conn, run_id, grades)
         return run_record(conn, run_id)
 
 
@@ -843,6 +903,9 @@ def evaluation_rows(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.
         " d.decision AS agent_decision, d.payout AS agent_payout,"
         " d.reason AS agent_reason,"
         " ed.decision AS handler_decision, ed.payout AS handler_payout,"
+        " j.grade, j.letter, j.same_grounds, j.same_section,"
+        " COALESCE(j.graded, 0) AS graded,"
+        " COALESCE(j.judge_cost, 0) AS claim_judge_cost,"
         " COALESCE((SELECT SUM(cost) FROM model_calls mc"
         "   WHERE mc.claim_id = c.claim_id AND mc.run_id = ?), 0) AS cost,"
         " COALESCE((SELECT SUM(seconds) FROM claim_work cw"
@@ -852,6 +915,8 @@ def evaluation_rows(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.
         " LEFT JOIN decisions d ON d.claim_id = c.claim_id"
         " JOIN eval_decisions ed ON ed.set_name = ?"
         "   AND ed.claim_id = c.original_claim_id"
+        " LEFT JOIN judgments j ON j.run_id = rc.run_id"
+        "   AND j.claim_id = c.claim_id"
         " WHERE rc.run_id = ? ORDER BY rc.position",
         (run["run_id"], run["run_id"], run["set_name"], run["run_id"]),
     ).fetchall()
@@ -874,6 +939,12 @@ def evaluation_claim(row: sqlite3.Row) -> EvaluationClaim:
         seconds=float(row["seconds"]),
         right=scoring.is_right(answer, expected),
         mistake_cost=scoring.mistake_cost(answer, expected),
+        grade=row["grade"],
+        letter=row["letter"],
+        same_grounds=row["same_grounds"],
+        same_section=row["same_section"],
+        graded=bool(row["graded"]),
+        judge_cost=float(row["claim_judge_cost"]),
     )
 
 
@@ -888,6 +959,8 @@ def evaluation_base(run: sqlite3.Row, rows: list[sqlite3.Row]) -> dict[str, Any]
                 "handler_payout": row["handler_payout"],
                 "cost": row["cost"],
                 "seconds": row["seconds"],
+                "grade": row["grade"],
+                "graded": bool(row["graded"]),
             }
             for row in rows
         ],
@@ -904,6 +977,7 @@ def evaluation_base(run: sqlite3.Row, rows: list[sqlite3.Row]) -> dict[str, Any]
         "started_at": run["started_at"],
         "finished_at": run["finished_at"],
         "version": run["version"],
+        "judge_cost": float(run["judge_cost"]),
         "measures": EvaluationMeasures.model_validate(measures),
     }
 

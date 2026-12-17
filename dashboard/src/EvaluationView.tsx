@@ -5,9 +5,11 @@ import {
   RUN_STATUS_LABELS,
   SET_LABELS,
   duration,
+  grade,
   modelCost,
   money,
   percent,
+  yesNo,
 } from "./format";
 import { useData } from "./hooks";
 
@@ -37,6 +39,17 @@ function ClaimRow({ claim }: Readonly<{ claim: EvaluationClaim }>) {
         {claim.agent_payout === null ? "" : money(claim.agent_payout)}
       </td>
       <td className="reason">{claim.agent_reason ?? ""}</td>
+      <td>
+        {claim.graded ? (
+          <span>
+            <strong>{claim.letter}</strong> {grade(claim.grade)}
+          </span>
+        ) : (
+          <span className="muted">Not graded</span>
+        )}
+      </td>
+      <td>{yesNo(claim.same_grounds)}</td>
+      <td>{yesNo(claim.same_section)}</td>
       <td className="right money">{modelCost(claim.cost)}</td>
       <td className="right mono">{duration(claim.seconds)}</td>
       <td>
@@ -97,12 +110,16 @@ export function EvaluationView({
           <dd>{percent(measures.decision_accuracy)}</dd>
           <dt>Accuracy</dt>
           <dd>{percent(measures.accuracy)}</dd>
+          <dt>Average grade</dt>
+          <dd>{grade(measures.grade)}</dd>
           <dt>Cost of mistakes</dt>
           <dd className="money">{money(measures.cost_of_mistakes)}</dd>
           <dt>Straight through</dt>
           <dd>{percent(measures.straight_through)}</dd>
           <dt>Model cost per claim</dt>
           <dd className="money">{modelCost(measures.model_cost_per_claim)}</dd>
+          <dt>Judge cost</dt>
+          <dd className="money">{modelCost(evaluation.judge_cost)}</dd>
           <dt>Time per claim</dt>
           <dd className="mono">{duration(measures.time_per_claim)}</dd>
           <dt>Run time</dt>
@@ -120,6 +137,9 @@ export function EvaluationView({
               <th>Agent</th>
               <th className="right">Agent payout</th>
               <th>Reason</th>
+              <th>Grade</th>
+              <th>Same grounds</th>
+              <th>Same section</th>
               <th className="right">Cost</th>
               <th className="right">Time</th>
               <th>Result</th>

@@ -153,10 +153,18 @@ def test_seeding_loads_the_evaluation_and_held_out_answer_key_tables(client):
     rows = query("SELECT * FROM eval_decisions")
     assert len(rows) == 50
     assert {row["set_name"] for row in rows} == {"evaluation", "held_out"}
-    for set_name in ("evaluation", "held_out"):
+    for set_name, name in (
+        ("evaluation", "decisions.json"),
+        ("held_out", "held_out_decisions.json"),
+    ):
         selected = [row for row in rows if row["set_name"] == set_name]
         assert sum(row["tiny"] for row in selected) == 5
         assert len(selected) == 25
+        source = {d["claim_id"]: d for d in load_evals(name)}
+        for row in selected:
+            assert row["reason"] == source[row["claim_id"]]["reason"]
+            assert row["reference"] == source[row["claim_id"]]["reference"]
+            assert row["reason"]
     held_out_ids = {row["claim_id"] for row in query("SELECT * FROM held_out_claims")}
     assert held_out_ids == {c["claim_id"] for c in load_evals("held_out_claims.json")}
     assert {row["claim_id"] for row in query("SELECT * FROM claims")} == {
@@ -379,7 +387,10 @@ def test_list_evaluations_is_newest_first_with_every_measure(client):
         "model_cost_per_claim",
         "time_per_claim",
         "run_time",
+        "grade",
     }
+    assert listed[0]["measures"]["grade"] is None
+    assert listed[0]["judge_cost"] == 0
     assert listed[0]["measures"]["decision_accuracy"] == pytest.approx(0.2)
     assert listed[0]["measures"]["accuracy"] == pytest.approx(0.2)
     assert listed[0]["measures"]["cost_of_mistakes"] == pytest.approx(200.0)
