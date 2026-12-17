@@ -11,7 +11,7 @@ Ed's rule is that no money needs to be spent to take the course. A typical stude
 - **Privacy:** free endpoints may train on prompts. Everything in the course is fictional data, and the two switches at openrouter.ai/settings/privacy are part of Week 1 Day 1's setup.
 - **The free notebooks:** each lab that calls a model has a twin with `free` in its name, in `labs/`. Each one says at the top how many requests it makes, and most default to `TINY = True`. A student short of requests can make a run smaller still, or carry on the next day.
 - **The product on free models:** `MODEL_NAME=openrouter/free` in `.env` overrides the model everywhere in the product. From Week 2 Day 5, set it before `npm run seed`, since the seed stores the model in the configuration.
-- **Free services:** OpenCode Zen for the coding agent, Langfuse Cloud's Hobby plan and Supabase's free plan (neither needs a card), and Render's free web services in Week 3.
+- **Free services:** OpenCode Zen for the coding agent, Langfuse Cloud's Hobby plan (no card needed), and in Week 3 Render's free web services with a hosted Postgres database on a free plan that doesn't expire.
 - **Watch-only parts:** Runpod on Week 1 Day 4, the Claude Agent SDK on Week 1 Day 5 (Lab 1), and the AWS labs in Week 3. Local models with Ollama (Week 1 Day 4) are an option, but small local models struggle with the claims.
 
 ## Weeks 1 and 2
@@ -48,7 +48,7 @@ The free route for Week 3 is a written guide for each day, in markdown notebooks
 
 ### The three services
 
-Each one is a Python 3 web service in the same region as the student's Supabase project (Virginia for us-east-1), on the $0 / month Free instance.
+Each one is a Python 3 web service in the same region as the student's hosted Postgres database (Virginia for us-east-1), on the $0 / month Free instance.
 
 - **The app** (W3D2), named `undercover`:
   - **Build:** `uv sync --frozen --only-group server && npm ci --ignore-scripts && npm run build`.
@@ -97,10 +97,11 @@ Render's screens change, so the guides link to Render's documentation. As of Oct
 - **The app waits only 10 seconds for the agent or the Copilot.** Before any work, the student opens `https://<their-agent>.onrender.com/ping` (and the Copilot's on Day 5) and waits for `"status": "Healthy"`.
 - **Limits:**
   - 750 free instance hours a month, shared across the workspace. Services that spin down use far fewer.
-  - No disk that survives a restart, which is fine because the data is in Supabase.
+  - No disk that survives a restart, which is fine because the data is in Postgres.
   - No shell.
   - 512 MB of memory, which is enough for each service.
-- **Supabase's free plan allows 15 database connections at once,** so the guides stop `npm run dev` on the laptop before the work moves to Render.
+- **A free database plan allows only a few connections at once,** so the guides stop `npm run dev` on the laptop before the work moves to Render.
+- **The database:** the laptop and the services share one hosted Postgres database, whose address is `DATABASE_URL` in `.env` and on each service. Render's own free databases expire after 30 days. Don't run `uv run infra/manage.py up` on the free route: it's the AWS route's database, and it writes its own address over `DATABASE_URL` in `.env`.
 - **Cost:** the services are free and there's nothing to tear down. The student deletes them when they've finished with them.
 
 ### Day by day
@@ -119,8 +120,8 @@ Render's screens change, so the guides link to Render's documentation. As of Oct
   - **Timing:** in testing on free models, Ed's build approved CLM-1005 at $243 and CLM-1006 at $425, as in his recording, in about 80 seconds each.
 - **W3D4:**
   - **The two services:** the app moves to `week3day4-end`, and the agent becomes a second service. The app gets `UNDERCOVER_AGENT`.
-  - **The first run, on the laptop:** after `npm run seed` and `npm run dev`, `uv run -m agent CLM-1011` approves and prints a line like `CLM-1011  approve  $1,110.00, waiting for sign-off`. The claim graph's place is saved in Supabase. Then the student stops `npm run dev`.
-  - **The send back:** on the Render app, Dana sends the claim back with a note. The agent on Render logs "Async task started: resume", loads the thread from Supabase and decides again. In testing that took 20 to 60 seconds. The claim's page then shows the new decision, with the old one under **Decisions sent back**.
+  - **The first run, on the laptop:** after `npm run seed` and `npm run dev`, `uv run -m agent CLM-1011` approves and prints a line like `CLM-1011  approve  $1,110.00, waiting for sign-off`. The claim graph's place is saved in Postgres. Then the student stops `npm run dev`.
+  - **The send back:** on the Render app, Dana sends the claim back with a note. The agent on Render logs "Async task started: resume", loads the thread from Postgres and decides again. In testing that took 20 to 60 seconds. The claim's page then shows the new decision, with the old one under **Decisions sent back**.
   - **Langfuse in the logs:** the agent's logs show an "Authentication error" from Langfuse saying its client is disabled. That's expected, since the service has no Langfuse keys.
 - **W3D5:**
   - **The services:** both move to `week3day5-end`, the Copilot becomes a third service, and the app gets `UNDERCOVER_COPILOT`.
@@ -155,5 +156,5 @@ Render's screens change, so the guides link to Render's documentation. As of Oct
 - **The database and the branch disagree:**
   - Each day's seed builds that day's tables, so after switching branches the student runs `npm run seed` on the laptop, with `MODEL_NAME` set for free models.
   - Going back to an earlier day's branch on a database seeded by a later one can fail. The earlier seed can't drop tables that later days' tables depend on, so it rolls back and changes nothing. The earlier app can also fail to show steps it doesn't know.
-  - The fix, with the student's agreement, is `drop schema undercover cascade;` in Supabase's SQL Editor, then `npm run seed` on the branch. It deletes UnderCover's tables and data, and leaves the handlers' sign-ins alone.
+  - The fix, with the student's agreement, is `drop schema public cascade; create schema public;` in the database's SQL console, then `npm run seed` on the branch. It deletes UnderCover's tables and data, the handlers' sign-ins and the checkpoints included, and the seed stores the sign-ins again from `HANDLER_PASSWORD`.
 - **The student's own build deploys twice:** a service connected through Git Provider may deploy by itself on each push, depending on its Auto-Deploy setting. If it did, the guides' **Manual Deploy** step isn't needed.

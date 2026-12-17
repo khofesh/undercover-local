@@ -6,7 +6,7 @@ SIDENOTE: For consistency with the course, please read `labs/week3day2_lab1.ipyn
 
 ## Where we're heading
 
-UnderCover is moving onto our AWS account. The app goes first: the backend and the dashboard on AWS Lambda, at a public address our handlers can reach from anywhere, with the database still on Supabase. An AgentCore Gateway then goes in front of the routes the claim agent uses, with a Policy that refuses any payment over $1,000, and after that the claim agent moves onto the Gateway's tools.
+UnderCover is moving onto our AWS account. The app goes first: the backend and the dashboard on AWS Lambda, at a public address our handlers can reach from anywhere, with the database on Amazon RDS for PostgreSQL, which our platform team manages with Terraform in `infra/`. An AgentCore Gateway then goes in front of the routes the claim agent uses, with a Policy that refuses any payment over $1,000, and after that the claim agent moves onto the Gateway's tools.
 
 Information security needs four changes before the app has a public address, and this document takes them one step at a time. Each step says what has to be true when it's finished and how we'll check it. The requirements describe what the app does rather than how its code is organized, and the notes at the end say where things are in our last build.
 
@@ -66,20 +66,20 @@ Done when:
 
 ## Step 4: Ready for Lambda
 
-The backend and the dashboard go to Lambda as one package behind a Function URL, with the database on Supabase. The same app also has to keep running as an ordinary web server, as it does on the laptop.
+The backend and the dashboard go to Lambda as one package behind a Function URL, with the database on RDS. The same app also has to keep running as an ordinary web server, as it does on the laptop.
 
 The package:
 
-1. One command builds the dashboard into a folder of static files, with the Supabase address and publishable key built in, read from `.env` when there is one and otherwise from the environment, so the build also works on a server with no `.env`. The build prints no warnings, and the checks still never read `.env`.
+1. One command builds the dashboard into a folder of static files, with any settings it needs read from `.env` when there is one and otherwise from the environment, so the build also works on a server with no `.env`. The build prints no warnings, and the checks still never read `.env`.
 2. When that folder exists, the backend serves it at `/`. Its files are served at their own paths, and any other path outside `/api/` gets `index.html`, so the dashboard's pages load on a refresh. Every `/api/` path works as before, and an unknown one still gets a 404 in JSON. When the folder doesn't exist, the backend runs as it does today, and `npm run dev` is unchanged.
 3. The backend has a Lambda handler for the app, made with Mangum with the startup hook turned off (`lifespan="off"`), so nothing seeds the database on Lambda. The app answers every request correctly without its startup hook having run.
 4. `pyproject.toml` has a `server` dependency group, which we added, with the packages the backend needs on a server, uvicorn and Mangum among them. The deployment installs exactly this group. Keep it in step with what the backend imports, and add a check to `npm run check` that the backend imports with only this group installed, in a temporary environment of its own that leaves the project's environment alone.
 5. The deployment package holds the backend, the data files it reads and the dashboard's build, with the server group's packages. At run time the backend imports nothing from outside the package (the agent's code included), reads files only from the package, and writes no files, since Lambda's file system is read-only.
-6. The backend runs with only `DATABASE_URL`, `VITE_SUPABASE_URL` and `UNDERCOVER_API_KEY` set, which is the function's whole environment. Anything else it reads has a default or is needed only by work that can't start on Lambda.
+6. The backend runs with only `DATABASE_URL` and `UNDERCOVER_API_KEY` set, which is the function's whole environment. Anything else it reads has a default or is needed only by work that can't start on Lambda.
 
 The database:
 
-7. Lambda starts a copy of the function for each request that arrives while the others are busy, so connections kept open by each copy would soon reach the pooler's connection limit. When `AWS_LAMBDA_FUNCTION_NAME` is set, the backend opens a connection for each request and keeps none between requests (SQLAlchemy's `NullPool`), with prepared statements turned off (psycopg's `prepare_threshold=None`). On Lambda, `DATABASE_URL` points at Supabase's transaction pooler on port 6543, which doesn't support prepared statements. On the laptop and on a web server, connections work as they do today.
+7. Lambda starts a copy of the function for each request that arrives while the others are busy, so connections kept open by each copy would soon reach the database's connection limit; our `db.t4g.micro` instance allows about 80. When `AWS_LAMBDA_FUNCTION_NAME` is set, the backend opens a connection for each request and keeps none between requests (SQLAlchemy's `NullPool`). On Lambda, `DATABASE_URL` points straight at RDS with `sslmode=verify-full`, checking the server's certificate against AWS's RDS certificate bundle in the package. On the laptop and on a web server, connections work as they do today.
 
 The record:
 
@@ -89,7 +89,7 @@ Done when:
 
 - A test calls the Lambda handler with a Function URL event for `/api/health`, and with a stand-in dashboard build gets `index.html` for `/` and for a dashboard page.
 - A test with `AWS_LAMBDA_FUNCTION_NAME` set finds a connection opened for each request with prepared statements off.
-- The backend started on the laptop with `AWS_LAMBDA_FUNCTION_NAME` set and `DATABASE_URL` on port 6543 serves the claims to a signed-in handler.
+- The backend started on the laptop with `AWS_LAMBDA_FUNCTION_NAME` set and `DATABASE_URL` from `uv run infra/manage.py up` serves the claims to a signed-in handler.
 - The server group check passes in `npm run check`.
 - After the dashboard is built, the backend started on its own with uvicorn serves the dashboard at `http://127.0.0.1:8000`, where Dana Whitfield signs in and sees the claims, checked through the Playwright MCP server.
 - The deployment package, built in a temporary folder with Linux packages for Python 3.12, is under Lambda's limit of 50 MB zipped. Report its size.
@@ -101,7 +101,7 @@ Done when:
 - The approval limit is still a setting, and the payment's limit reads it from there.
 - The API rules in `docs/TECH_STACK.md`: every operation has an `operation_id`, a one-line docstring and no optional inputs.
 - The agent's service stays on the laptop, where only the backend calls it.
-- Tests never call a model, Supabase Auth or AWS, `npm run check` never reads `.env`, and the code follows `docs/CODE_STANDARDS.md`.
+- Tests never call a model or AWS, `npm run check` never reads `.env`, and the code follows `docs/CODE_STANDARDS.md`.
 - `npm run seed` rebuilds everything, as it does today.
 - Everything `npm run dev` starts, `npm run build` and `npm run check` work on Windows too (`docs/PROCESS.md`).
 - Nothing in this change touches AWS, which comes when we deploy.

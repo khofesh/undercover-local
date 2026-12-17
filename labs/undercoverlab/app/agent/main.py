@@ -2,7 +2,7 @@
 
 chat: answer a question, with one tool
 start and resume: propose a payout for a claim, pause for a handler, and decide again
-with the handler's note, in any session, from the claim's thread in Supabase
+with the handler's note, in any session, from the claim's thread in Postgres
 hello: nothing, to time how long a session takes to start
 """
 
@@ -27,7 +27,7 @@ the following evening. The traveler asks for $1,180 for the delay, with four rec
 a hotel night for $520, meals for $180, a taxi for $240 and a taxi for $240. The plan
 pays reasonable expenses after a delay of 12 hours or more, up to $1,500."""
 
-# The transaction pooler takes no prepared statements, and the lab's tables have a schema of their own
+# No prepared statements, as in UnderCover's agent, and the lab's tables have a schema of their own
 SETTINGS = {
     "autocommit": True,
     "prepare_threshold": None,
@@ -78,7 +78,7 @@ Give your revised payout in one or two sentences."""
 
 @cache
 def claim_graph():
-    """The claim graph, made on the first request, saving its progress in Supabase."""
+    """The claim graph, made on the first request, saving its progress in Postgres."""
     pool = ConnectionPool(secret("DatabaseUrl"), min_size=1, max_size=2, kwargs=SETTINGS, open=True)
     with pool.connection() as connection:
         connection.execute("CREATE SCHEMA IF NOT EXISTS lab")

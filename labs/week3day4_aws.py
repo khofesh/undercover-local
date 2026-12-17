@@ -5,6 +5,9 @@ missing and updates what's already there. The app and the context layer go on La
 the Gateway gets both as targets with the Policy enforced, and the Memory gets its two
 strategies. Everything is named undercover... and tagged project=undercover, and
 tear_down deletes the AgentCore pieces by name, keeping the two functions.
+
+On AWS Emulator, the two functions run locally in AWS's Lambda image, as on Day 3, and
+the Gateway stops with a message, since the emulator's Gateway lists no tools.
 """
 
 import json
@@ -13,8 +16,10 @@ import subprocess
 import time
 from pathlib import Path
 
-import boto3
 import requests
+from dotenv import load_dotenv
+
+import week3_infra as infra
 
 REPO = Path(__file__).resolve().parent.parent
 BUILD = REPO / "build"
@@ -33,7 +38,9 @@ MEMORY_NAME = "undercover_memory"
 PROJECT_TAG = {"project": "undercover"}
 LINUX = ["--python-platform", "x86_64-manylinux2014", "--python-version", "3.12", "--only-binary", ":all:"]
 
-session = boto3.Session()
+# .env chooses the target, and this module may be imported before the notebook loads it
+load_dotenv(REPO / ".env", override=True)
+session = infra.connect()
 region = session.region_name
 account = session.client("sts").get_caller_identity()["Account"]
 lambda_client = session.client("lambda")
@@ -46,8 +53,12 @@ cloudformation = session.client("cloudformation")
 # The app and the context layer on Lambda
 
 
-def package(name, group, folders):
-    """Zip folders of the repo with a dependency group's packages for Lambda."""
+def package(name, group, folders, database=False):
+    """Zip folders of the repo with a dependency group's packages for Lambda.
+
+    Returns the zip, the package's folder, and with database=True the address the
+    function reaches the database at, with RDS's certificates in the package on AWS.
+    """
     folder = BUILD / name
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -57,9 +68,10 @@ def package(name, group, folders):
     subprocess.run(["uv", "pip", "install", "--quiet", "--target", str(folder), *LINUX, "-r", str(requirements)], cwd=REPO, check=True)
     for source, target in folders.items():
         shutil.copytree(REPO / source, folder / target, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    database_url = infra.lambda_database_url(folder) if database else None
     zip_path = Path(shutil.make_archive(str(BUILD / name), "zip", folder))
     print(f"{zip_path.name}: {zip_path.stat().st_size / 1_000_000:.1f} MB (Lambda takes up to 50 MB)")
-    return zip_path
+    return zip_path, folder, database_url
 
 
 def make_log_group(name):
@@ -137,8 +149,11 @@ def function_url(name, auth_type):
 
 def deploy_app(environment):
     """Package the app with the dashboard built by npm run build, and deploy it on Lambda
-    with its public Function URL and the environment given, as on Day 3."""
-    zip_path = package("lambda", "server", {"backend": "backend", "data": "data", "dashboard/dist": "dashboard/dist"})
+    with its public Function URL and the environment given, as on Day 3. It adds the database's
+    address to the environment as DATABASE_URL, so later updates to the function's
+    configuration keep it. Returns the app's address: on the emulator, its local run."""
+    folders = {"backend": "backend", "data": "data", "dashboard/dist": "dashboard/dist"}
+    zip_path, folder, environment["DATABASE_URL"] = package("lambda", "server", folders, database=True)
     log_group = f"/aws/lambda/{APP_FUNCTION}"
     make_log_group(log_group)
     role = make_function_role(APP_ROLE_NAME, log_group, "The role the UnderCover app runs as on Lambda")
@@ -160,18 +175,19 @@ def deploy_app(environment):
             lambda_client.add_permission(FunctionName=APP_FUNCTION, Principal="*", **statement)
         except lambda_client.exceptions.ResourceConflictException:
             pass
-    return url
+    return infra.function_address(APP_FUNCTION, url, folder, settings)
 
 
 def deploy_context():
     """Package the context layer and deploy it on Lambda behind an IAM Function URL, as on Day 3."""
-    zip_path = package("context", "context", {"context": "context"})
+    zip_path, folder, _ = package("context", "context", {"context": "context"})
     log_group = f"/aws/lambda/{CONTEXT_FUNCTION}"
     make_log_group(log_group)
     role = make_function_role(CONTEXT_ROLE_NAME, log_group, "The role UnderCover's context layer runs as on Lambda")
     settings = {"Runtime": "python3.12", "Handler": "context.server.handler", "Timeout": 30, "MemorySize": 512}
     deploy_function(CONTEXT_FUNCTION, role, zip_path, settings)
-    return function_url(CONTEXT_FUNCTION, "AWS_IAM")
+    url = function_url(CONTEXT_FUNCTION, "AWS_IAM")
+    return infra.function_address(CONTEXT_FUNCTION, url, folder, settings, auth="AWS_IAM")
 
 
 # The Gateway with both targets and the Policy
@@ -475,6 +491,7 @@ def enforce_policy(gateway, role):
 def create_gateway(app_url, context_url, api_key):
     """The Gateway with the app and the context layer as its targets and the Policy
     enforced, as on Day 3. Returns the Gateway."""
+    infra.needs_aws("The AgentCore Gateway")
     provider = put_key_provider(api_key)
     context_arn = lambda_client.get_function(FunctionName=CONTEXT_FUNCTION)["Configuration"]["FunctionArn"]
     role = make_gateway_role(provider, context_arn)
@@ -588,7 +605,9 @@ def delete_role(role_name):
 
 
 def delete_functions():
-    """Delete the app and the context layer from Lambda, with their roles and log groups."""
+    """Delete the app and the context layer from Lambda, with their roles and log groups,
+    and their local runs on the emulator."""
+    infra.stop_functions()
     for function, role_name in [(APP_FUNCTION, APP_ROLE_NAME), (CONTEXT_FUNCTION, CONTEXT_ROLE_NAME)]:
         lambda_client.delete_function(FunctionName=function)
         print(f"Deleted function {function}")

@@ -107,7 +107,7 @@ Done when:
 
 ## Step 4: Memory of each customer
 
-1. When `UNDERCOVER_MEMORY_ID` is set, the claim graph uses that AgentCore Memory as its store, through `AgentCoreMemoryStore` from `langgraph-checkpoint-aws`, which joins the project's dependencies, in the AWS CLI's region. The checkpoints stay in Supabase. The memory is part of our claims platform, in our own AWS account, and each customer's memories are used only for that customer's claims (claims manual section 11).
+1. When `UNDERCOVER_MEMORY_ID` is set, the claim graph uses that AgentCore Memory as its store, through `AgentCoreMemoryStore` from `langgraph-checkpoint-aws`, which joins the project's dependencies, in the AWS CLI's region. The checkpoints stay in our Postgres database. The memory is part of our claims platform, in our own AWS account, and each customer's memories are used only for that customer's claims (claims manual section 11).
 2. When the claim agent's work on a claim ends with a decision it recorded, the graph saves two events to memory, with the claim's customer as the actor and the claim as the session: the claim (its summary, the benefit claimed, the date and place of the incident and the items claimed) as the customer's message, and the decision with its payout, section and reason as the agent's. The story and the documents stay on the claim: a story is where a customer's text could try to instruct us, and the documents hold whole medical records. This happens in code every time, never at the model's choice.
 3. Nothing is saved for a claim the security check referred, since its text tried to instruct us and memory would carry it into the customer's later claims, and nothing is saved for an evaluation's copy of a claim.
 4. AgentCore turns the events into memories in the background, with the two strategies the deployment gives the memory: Semantic, which keeps facts about the customer under `/customers/{actorId}/facts/`, and Summary, which keeps a summary of each claim under `/customers/{actorId}/claims/{sessionId}/`.
@@ -154,7 +154,7 @@ Done when:
 - The API rules in `docs/TECH_STACK.md`: every operation has an `operation_id`, a one-line docstring and no optional inputs. The context layer's tools follow the same rules.
 - Langfuse tracing as it is. Nothing in this change depends on it, and the agent works the same without the Langfuse keys.
 - The agent's service stays on the laptop, where only the backend calls it.
-- Tests never call a model, AWS, Supabase Auth or the Gateway, `npm run check` never reads `.env`, and the code follows `docs/CODE_STANDARDS.md`. Update its rules on how the agent reaches the backend for the Gateway and the context layer, with one module for each route.
+- Tests never call a model, AWS or the Gateway, `npm run check` never reads `.env`, and the code follows `docs/CODE_STANDARDS.md`. Update its rules on how the agent reaches the backend for the Gateway and the context layer, with one module for each route.
 - The improver, apart from the sentence in `backend/instructions/improver.md` that lists the claim agent's tools, which should name the new ones.
 - The rule that an approval pays more than zero.
 - `npm run seed` rebuilds everything, as it does today.
