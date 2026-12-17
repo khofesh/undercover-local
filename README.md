@@ -37,17 +37,22 @@ The product is built from Week 1 Day 3 onwards. On the build in your working tre
    npm install
    ```
 
-2. Put your OpenRouter key in a `.env` file at the repo root:
+2. Put your OpenRouter key and the shared handler password in a `.env` file at the repo root:
 
    ```
    OPENROUTER_API_KEY=your-key-here
+   HANDLER_PASSWORD=your-handler-password
    ```
 
-3. Optional: load a fresh queue before starting (also works later while `npm run dev` is running):
+   Optional settings in `.env`: `MODEL_NAME` picks another model, such as `openrouter/free` (the free route also skips the judge); `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` turn on Langfuse tracing; `OPENROUTER_JUDGE_URL` overrides the judge's endpoint.
+
+3. Load a fresh queue (also works later while `npm run dev` is running):
 
    ```bash
    npm run seed
    ```
+
+   The first start seeds on its own too. Run `npm run seed` again whenever you add or change `HANDLER_PASSWORD`, or to reset everything to fresh data.
 
 4. Start the backend, the agent service and the dashboard:
 
@@ -60,23 +65,31 @@ The product is built from Week 1 Day 3 onwards. On the build in your working tre
    - agent service: http://127.0.0.1:8002
    - dashboard: http://localhost:5173
 
-5. In the dashboard (http://localhost:5173), choose N claim agents at once and click **Start dispatch** on the Queue page. To work one claim from the command line while `npm run dev` is running:
+5. Sign in at http://localhost:5173 with a handler email from `data/handlers.json` (for example `dana.whitfield@undercover.example`) and the password from `HANDLER_PASSWORD`. Dana Whitfield can sign off payouts over $1,000, start and stop rounds, approve or reject proposals and change settings. Marcus Oyelaran and Priya Raman can see the platform but cannot do those things.
+
+6. Use the dashboard:
+   - **Claims queue** (`#/`): choose N claim agents at once (1 to 25, default 3) and click **Start dispatch**. The dispatch panel shows the claims, model cost, work time and summary.
+   - **Claim** (`#/claims/<id>`): open a claim to see its decision, payment, steps and the agent's work. **Run the agent** works a waiting claim. While a payout is waiting for sign-off, Dana can sign it off here.
+   - **Scoreboard** (`#/scoreboard`): start an evaluation on the evaluation set or the held-out set, whole or five tiny claims, with N agents. Each evaluation opens to its claims, grades and measures.
+   - **Configuration** (`#/configuration`): the current claim agent instructions, every version with its held-out scores and readable diffs.
+   - **Improvement** (`#/improvement`): Dana can start and stop a round and approve or reject the improver's proposals with a reason. The page shows the round's progress, proposals, rounds and recipe versions.
+   - **Settings** (`#/settings`): the approval limit and improvement settings, read-only allowed models, change history and the appearance switch. Only Dana can change settings.
+
+   To work one claim from the command line while `npm run dev` is running:
 
    ```bash
    uv run -m agent CLM-1001      # one claim
    ```
 
-6. To sign off a payout over $1,000, open the claim in the dashboard, choose a handler next to "Waiting for sign-off" and click **Sign off**. The claim shows as in progress while the agent service pays it, then shows the paid amount, handler and sign-off time. The **Scoreboard** page starts evaluations on the evaluation or held-out set and shows their measures.
-
-Optional Langfuse tracing keys go in `.env` too: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`.
-
-The backend database is `undercover.db` and the agent's saved progress is `checkpoints.db`, both at the repo root; `UNDERCOVER_DB` and `UNDERCOVER_CHECKPOINTS` override their paths, and `UNDERCOVER_AGENT` overrides the agent service address. The backend is seeded on first start. To reload the queue, policies, customers and answer-key tables from `data/` and clear the scoreboard, run `npm run seed`. To start from nothing, stop `npm run dev`, delete both database files, and start it again. The default model is `openai/gpt-6-luna` at low reasoning effort; use `MODEL_NAME` in `.env` to pick another model, such as `openrouter/free`.
+The backend database is `undercover.db` and the agent's saved progress is `checkpoints.db`, both at the repo root; `UNDERCOVER_DB` and `UNDERCOVER_CHECKPOINTS` override their paths, and `UNDERCOVER_AGENT` overrides the agent service address. To start from nothing, stop `npm run dev`, delete both database files, and start it again. The default claim agent model is `openai/gpt-6-luna` at low reasoning effort, and the improver uses it at medium effort; `MODEL_NAME` in `.env` overrides both, such as `MODEL_NAME=openrouter/free`.
 
 Run every check with:
 
 ```bash
 npm run check
 ```
+
+This runs ruff, pyright and pytest, Prettier, ESLint, tsc and vitest, and the Playwright end-to-end tests. The tests use stand-in models and judges and an isolated database, so they never call a real model or the real judge, and they work with `.env` moved aside.
 
 `docs/STATUS.md` on your branch has the exact commands for that build.
 
