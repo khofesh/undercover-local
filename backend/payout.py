@@ -3,7 +3,7 @@
 from math import ceil, inf
 from typing import Any
 
-from backend import db
+from backend import db, settings
 from backend.models import Benefit, CalculationStep, PayoutLine, PayoutResult
 
 CASH_LIMIT = 100.0
@@ -123,5 +123,5 @@ def work_out_payout(
     return PayoutResult(
         calculation=calculation,
         payout=payout,
-        needs_sign_off=payout > db.company()["payout_approval_limit"],
+        needs_sign_off=payout > settings.approval_limit(),
     )

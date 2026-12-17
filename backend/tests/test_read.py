@@ -59,11 +59,15 @@ def test_claim_history_has_no_personal_details(client):
         assert field not in response.text
 
 
-def test_policy_wording_and_instructions(client):
+def test_policy_wording_and_configuration(client):
     assert "Policy Wording" in client.get("/api/policy-wording").json()["text"]
-    instructions = client.get("/api/instructions").json()
-    assert set(instructions) == {"claim"}
-    assert "UnderCover Agent" in instructions["claim"]
+    configuration = client.get("/api/config/claim").json()
+    assert set(configuration) == {"instructions", "model", "reasoning_effort"}
+    assert "UnderCover Agent" in configuration["instructions"]
+    assert configuration["model"] == "openai/gpt-6-luna"
+    assert configuration["reasoning_effort"] == "low"
+    assert "scores" not in configuration
+    assert "held_out" not in configuration
 
 
 def test_sections(client):

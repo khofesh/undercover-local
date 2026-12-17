@@ -4,6 +4,9 @@ from backend import db
 
 TABLES = (
     "sessions",
+    "settings_history",
+    "settings",
+    "config_versions",
     "model_calls",
     "claim_work",
     "run_claims",

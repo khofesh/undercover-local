@@ -47,7 +47,9 @@ CREATE TABLE IF NOT EXISTS decisions (
     payout REAL NOT NULL,
     reason TEXT NOT NULL,
     policy_section TEXT NOT NULL,
-    decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    needs_signoff INTEGER NOT NULL DEFAULT 0,
+    approval_limit REAL
 );
 CREATE TABLE IF NOT EXISTS payments (
     claim_id TEXT PRIMARY KEY REFERENCES claims,
@@ -72,7 +74,8 @@ CREATE TABLE IF NOT EXISTS runs (
     reasoning_effort TEXT NOT NULL,
     status TEXT NOT NULL,
     started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    finished_at TEXT
+    finished_at TEXT,
+    version INTEGER
 );
 CREATE TABLE IF NOT EXISTS run_claims (
     run_id TEXT NOT NULL REFERENCES runs,
@@ -124,6 +127,32 @@ CREATE TABLE IF NOT EXISTS sessions (
     handler_id TEXT NOT NULL REFERENCES handlers,
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS config_versions (
+    version INTEGER PRIMARY KEY,
+    instructions TEXT NOT NULL,
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    proposed_by TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    current INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS settings_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -193,9 +222,9 @@ def section(name: str, number: str) -> str:
     raise KeyError(number)
 
 
-def instructions() -> dict[str, str]:
-    """Return the claim agent's instructions."""
-    return {"claim": (INSTRUCTIONS / "claim.md").read_text(encoding="utf-8")}
+def instructions_text() -> str:
+    """Return the claim agent's version 1 instructions file."""
+    return (INSTRUCTIONS / "claim.md").read_text(encoding="utf-8")
 
 
 def path() -> str:
@@ -252,6 +281,8 @@ def migrate(conn: sqlite3.Connection) -> None:
         if "kind" not in run_columns:
             conn.execute("DROP TABLE IF EXISTS run_claims")
             conn.execute("DROP TABLE runs")
+        elif "version" not in run_columns:
+            conn.execute("ALTER TABLE runs ADD COLUMN version INTEGER")
     claim_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(claims)").fetchall()
     }
@@ -264,6 +295,15 @@ def migrate(conn: sqlite3.Connection) -> None:
     for column in ("handler_id", "handler_name", "signed_off_at"):
         if payment_columns and column not in payment_columns:
             conn.execute(f"ALTER TABLE payments ADD COLUMN {column} TEXT")
+    decision_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(decisions)").fetchall()
+    }
+    for column, ddl in (
+        ("needs_signoff", "INTEGER NOT NULL DEFAULT 0"),
+        ("approval_limit", "REAL"),
+    ):
+        if decision_columns and column not in decision_columns:
+            conn.execute(f"ALTER TABLE decisions ADD COLUMN {column} {ddl}")
     conn.executescript(SCHEMA)
 
 
@@ -275,8 +315,13 @@ def init() -> None:
         migrate(conn)
         if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
             seed(conn)
-        elif conn.execute("SELECT COUNT(*) FROM handlers").fetchone()[0] == 0:
-            seed_handlers(conn)
+        else:
+            if conn.execute("SELECT COUNT(*) FROM handlers").fetchone()[0] == 0:
+                seed_handlers(conn)
+            if conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
+                seed_settings(conn)
+            if conn.execute("SELECT COUNT(*) FROM config_versions").fetchone()[0] == 0:
+                seed_config_versions(conn)
     conn.close()
 
 
@@ -310,9 +355,40 @@ def seed_handlers(conn: sqlite3.Connection) -> None:
     )
 
 
+def seed_settings(conn: sqlite3.Connection) -> None:
+    """Load the editable settings from data/ and company.json."""
+    source = load("settings.json")
+    values = {
+        "approval_limit": load("company.json")["payout_approval_limit"],
+        "objectives": source["objectives"],
+        "noise": source["noise"],
+        "tolerance": source["tolerance"],
+        "spending_limit": source["spending_limit"],
+        "evaluation_concurrency": source["evaluation_concurrency"],
+    }
+    conn.executemany(
+        "INSERT INTO settings (key, value, updated_by) VALUES (?, ?, 'System')",
+        [(key, json.dumps(value)) for key, value in values.items()],
+    )
+
+
+def seed_config_versions(conn: sqlite3.Connection) -> None:
+    """Seed version 1 of the claim agent's configuration."""
+    conn.execute(
+        "INSERT INTO config_versions"
+        " (version, instructions, model, reasoning_effort, reason, proposed_by,"
+        " approved_by, current)"
+        " VALUES (1, ?, 'openai/gpt-6-luna', 'low', 'Initial version',"
+        " 'System', 'System', 1)",
+        (instructions_text(),),
+    )
+
+
 def seed(conn: sqlite3.Connection) -> None:
     """Load the queue and reference data, and the answer-key tables."""
     seed_handlers(conn)
+    seed_settings(conn)
+    seed_config_versions(conn)
     conn.executemany(
         "INSERT INTO policies VALUES (?, ?)",
         [(p["policy_id"], json.dumps(p)) for p in load("policies.json")],

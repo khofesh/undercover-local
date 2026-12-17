@@ -165,7 +165,9 @@ def test_dispatch_chooses_waiting_and_in_progress_claims_oldest_first(
     )
     worked: list[str] = []
     monkeypatch.setattr(
-        claim, "work_claim", lambda cid, run_id=None: worked.append(cid)
+        claim,
+        "work_claim",
+        lambda cid, run_id=None, llm=None, version=None: worked.append(cid),
     )
     run = create_dispatch(n=25)
     dispatcher.run(run["run_id"], 25)
@@ -206,7 +208,8 @@ def test_never_more_than_n_claims_work_at_once(client, monkeypatch):
     starts: list[float] = []
     lock = threading.Lock()
 
-    def fake_work(claim_id, run_id=None):
+    def fake_work(claim_id, run_id=None, llm=None, version=None):
+        del llm, version
         nonlocal active, most
         with lock:
             active += 1
@@ -250,7 +253,7 @@ def test_rate_limit_carries_on_the_same_attempt_with_one_decision(client, monkey
         with_usage(AIMessage(content="Decided: approve."), 30, 4, 34, 0.003),
     )
     models = iter([first, continuation])
-    monkeypatch.setattr(main, "model", lambda: next(models))
+    monkeypatch.setattr(main, "model", lambda *args, **kwargs: next(models))
     run = create_dispatch(n=1)
     dispatcher.run(run["run_id"], 1)
 
@@ -298,7 +301,7 @@ def test_rate_limit_retries_running_out_leave_claim_in_progress(client, monkeypa
         calls += 1
         return limited
 
-    monkeypatch.setattr(main, "model", model)
+    monkeypatch.setattr(main, "model", lambda *args, **kwargs: model())
     run = create_dispatch(n=1)
     dispatcher.run(run["run_id"], 1)
 
@@ -323,7 +326,7 @@ def test_parallel_rate_limit_exhaustion_does_not_fail_the_dispatch(client, monke
         calls += 1
         return limited
 
-    monkeypatch.setattr(main, "model", model)
+    monkeypatch.setattr(main, "model", lambda *args, **kwargs: model())
     run = create_dispatch(n=2)
     dispatcher.run(run["run_id"], 2)
     for claim_id in ("CLM-1001", "CLM-1002"):
@@ -353,7 +356,7 @@ def test_a_bad_claim_is_retried_once_referred_and_never_stops_the_dispatch(
     monkeypatch.setattr(
         main,
         "model",
-        lambda: RespondingModel(messages=iter([]), responder=responder),
+        lambda *args, **kwargs: RespondingModel(messages=iter([]), responder=responder),
     )
     run = create_dispatch(n=2)
     dispatcher.run(run["run_id"], 2)
@@ -398,7 +401,7 @@ def test_a_claim_that_fails_once_is_tried_again_in_the_same_dispatch(
     monkeypatch.setattr(
         main,
         "model",
-        lambda: RespondingModel(messages=iter([]), responder=responder),
+        lambda *args, **kwargs: RespondingModel(messages=iter([]), responder=responder),
     )
     run = create_dispatch(n=1)
     dispatcher.run(run["run_id"], 1)
@@ -466,7 +469,7 @@ def test_a_stopped_dispatch_claim_is_carried_on_with_usage_in_the_new_run(
         ),
         with_usage(AIMessage(content="Decided: approve."), 30, 4, 34, 0.003),
     )
-    monkeypatch.setattr(main, "model", lambda: continuation)
+    monkeypatch.setattr(main, "model", lambda *args, **kwargs: continuation)
     new_run = create_dispatch(n=1)
     dispatcher.run(new_run["run_id"], 1)
 
@@ -490,7 +493,7 @@ def test_a_stopped_dispatch_claim_is_carried_on_with_usage_in_the_new_run(
 def test_a_held_approval_does_not_block_the_dispatch(client, monkeypatch):
     choose(monkeypatch, "CLM-1001", "CLM-1002")
     outcomes = {"CLM-1001": ("approve", 1500.0), "CLM-1002": ("approve", 420.0)}
-    monkeypatch.setattr(main, "model", lambda: model_for(outcomes))
+    monkeypatch.setattr(main, "model", lambda *args, **kwargs: model_for(outcomes))
     run = create_dispatch(n=2)
     dispatcher.run(run["run_id"], 2)
 
@@ -506,7 +509,9 @@ def test_a_held_approval_does_not_block_the_dispatch(client, monkeypatch):
 def test_a_dispatch_skips_a_claim_the_service_is_resuming(client, monkeypatch):
     worked: list[str] = []
     monkeypatch.setattr(
-        claim, "work_claim", lambda cid, run_id=None: worked.append(cid)
+        claim,
+        "work_claim",
+        lambda cid, run_id=None, llm=None, version=None: worked.append(cid),
     )
     run = create_dispatch(n=25)
     with service.resuming("CLM-1001"):
@@ -526,7 +531,7 @@ def test_a_concurrent_swarm_has_no_database_locked(client, monkeypatch):
     outcomes = {
         c["claim_id"]: ("approve", 420.0) for c in main.call("GET", "/api/claims")
     }
-    monkeypatch.setattr(main, "model", lambda: model_for(outcomes))
+    monkeypatch.setattr(main, "model", lambda *args, **kwargs: model_for(outcomes))
     run = create_dispatch(n=25)
     dispatcher.run(run["run_id"], 25)
     claims = main.call("GET", "/api/claims")

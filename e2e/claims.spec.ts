@@ -194,13 +194,12 @@ test("a reading step shows under the sections read", async ({
   ).toBeVisible();
 });
 
-test("the claim instructions are read only", async ({ page }) => {
+test("the claim configuration is read only", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Instructions" }).click();
+  await page.getByRole("link", { name: "Configuration" }).click();
   await expect(
-    page.getByRole("heading", { name: "Working a claim" }),
+    page.getByRole("heading", { name: "Configuration" }),
   ).toBeVisible();
-  await expect(page.getByText("Running the queue")).toHaveCount(0);
   await expect(page.getByLabel("Claim instructions")).toContainText(
     "work one claim at a time",
   );

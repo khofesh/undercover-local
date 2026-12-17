@@ -41,19 +41,40 @@ def call(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
 
 
 def model_settings() -> tuple[str, str]:
-    """Return the configured model name and reasoning effort."""
+    """Return the default model name and reasoning effort for this environment."""
     name = os.getenv("MODEL_NAME")
-    return name or DEFAULT_MODEL, "none" if name else "low"
+    return name or DEFAULT_MODEL, "default" if name else "low"
 
 
-def model() -> ChatOpenAI:
-    """Return the configured model, paced under OpenRouter's new-account limit."""
-    name, effort = model_settings()
+def effective_model(name: str, effort: str | None) -> tuple[str, str]:
+    """Apply MODEL_NAME and the default effort rule to a configuration."""
+    override = os.getenv("MODEL_NAME")
+    if override:
+        return override, "default"
+    return name, effort or "default"
+
+
+def configuration(version: int | None = None) -> dict[str, Any]:
+    """Fetch the claim agent's configuration for a version, or the current one."""
+    path = (
+        "/api/config/claim"
+        if version is None
+        else f"/api/config/versions/{version}/claim"
+    )
+    return dict(call("GET", path))
+
+
+def model(config: dict[str, Any] | None = None) -> ChatOpenAI:
+    """Return the model for a configuration, paced under OpenRouter's limit."""
+    if config is None:
+        name, effort = model_settings()
+    else:
+        name, effort = effective_model(config["model"], config["reasoning_effort"])
     return ChatOpenAI(
         model=name,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if effort == "none" else effort,
+        reasoning_effort=None if effort == "default" else effort,
         timeout=MODEL_TIMEOUT,
         rate_limiter=RATE_LIMITER,
     )

@@ -1,6 +1,6 @@
 """The shapes the API takes and returns."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -81,6 +81,8 @@ class Decision(BaseModel):
     reason: str
     policy_section: str
     decided_at: str
+    needs_sign_off: bool
+    approval_limit: float | None = None
 
 
 class Payment(BaseModel):
@@ -230,7 +232,95 @@ class Run(BaseModel):
     status: RunStatus
     started_at: str
     finished_at: str | None
+    version: int | None
     claim_ids: list[str]
+
+
+class ConfigDiff(BaseModel):
+    instructions: list[str]
+    model_before: str | None
+    model_after: str
+    reasoning_effort_before: str | None
+    reasoning_effort_after: str
+
+
+class ConfigVersion(BaseModel):
+    version: int
+    instructions: str
+    model: str
+    reasoning_effort: str
+    reason: str
+    proposed_by: str
+    approved_by: str
+    created_at: str
+    approved_at: str
+    current: bool
+    diff: ConfigDiff
+    held_out_scores: dict[str, float | None] | None
+
+
+class ClaimConfiguration(BaseModel):
+    instructions: str
+    model: str
+    reasoning_effort: str
+
+
+class ConfigVersionIn(BaseModel):
+    instructions: str
+    model: str
+    reasoning_effort: str
+    reason: str
+    proposed_by: str
+    approved_by: str
+    make_current: bool
+
+
+class ModelOption(BaseModel):
+    model: str
+    reasoning_efforts: list[str]
+    input_price: float
+    output_price: float
+
+
+class ObjectiveSettings(BaseModel):
+    accuracy: float
+    grade: float
+
+
+class RatioSettings(BaseModel):
+    accuracy: float
+    grade: float
+    cost_per_claim: float
+    seconds_per_claim: float
+
+
+class SettingMeta(BaseModel):
+    updated_by: str
+    updated_at: str
+
+
+class SettingChange(BaseModel):
+    key: str
+    old_value: Any
+    new_value: Any
+    updated_by: str
+    updated_at: str
+
+
+class Settings(BaseModel):
+    approval_limit: float
+    objectives: ObjectiveSettings
+    noise: RatioSettings
+    tolerance: RatioSettings
+    spending_limit: float
+    evaluation_concurrency: int
+    models: list[ModelOption]
+    updated: dict[str, SettingMeta]
+    history: list[SettingChange]
+
+
+class SettingIn(BaseModel):
+    value: Any
 
 
 class StepIn(BaseModel):
@@ -302,6 +392,7 @@ class Dispatch(BaseModel):
     reasoning_effort: str
     started_at: str
     finished_at: str | None
+    version: int | None
     elapsed: float
     model_cost: float
     work_time: float
@@ -335,6 +426,7 @@ class Evaluation(BaseModel):
     reasoning_effort: str
     started_at: str
     finished_at: str | None
+    version: int | None
     measures: EvaluationMeasures
 
 

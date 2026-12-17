@@ -10,8 +10,10 @@ import { App } from "./App";
 import type { Routes } from "./testing";
 import {
   claim,
+  configVersion,
   evaluation,
   evaluationDetail,
+  settingsData,
   signedInHandler,
   stubFetch,
   summary,
@@ -43,37 +45,55 @@ it("shows the queue by default", async () => {
   expect(screen.getByText("Senior Claims Handler")).toBeDefined();
 });
 
-it("shows the claim instructions, read only", async () => {
+it("shows the configuration page, read only", async () => {
   stubFetch(
     signedIn({
       "GET /api/claims": [],
-      "GET /api/instructions": { claim: "You are working one claim." },
+      "GET /api/config/versions": [
+        configVersion({ instructions: "You are working one claim." }),
+      ],
     }),
   );
   render(<App />);
-  await go("#/instructions");
+  await go("#/configuration");
   expect(
-    screen.getByRole("heading", { name: "Working a claim" }),
+    await screen.findByRole("heading", { name: "Configuration" }),
   ).toBeDefined();
-  expect(screen.queryByText("Running the queue")).toBeNull();
   const instructions = await screen.findByLabelText("Claim instructions");
   expect(instructions.tagName).toBe("PRE");
   expect(instructions.textContent).toBe("You are working one claim.");
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(
     screen
-      .getByRole("link", { name: "Instructions" })
+      .getByRole("link", { name: "Configuration" })
       .getAttribute("aria-current"),
   ).toBe("page");
 });
 
-it("shows an error when the instructions cannot load", async () => {
+it("shows an error when the configuration cannot load", async () => {
   stubFetch(signedIn({ "GET /api/claims": [] }));
   render(<App />);
-  await go("#/instructions");
+  await go("#/configuration");
   expect(
-    await screen.findByText("Error: No route GET /api/instructions"),
+    await screen.findByText("Error: No route GET /api/config/versions"),
   ).toBeDefined();
+});
+
+it("shows the settings page", async () => {
+  stubFetch(
+    signedIn({
+      "GET /api/claims": [],
+      "GET /api/settings": settingsData(),
+    }),
+  );
+  render(<App />);
+  await go("#/settings");
+  expect(
+    await screen.findByRole("heading", { name: "Settings" }),
+  ).toBeDefined();
+  expect(
+    screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current"),
+  ).toBe("page");
 });
 
 it("opens a claim", async () => {

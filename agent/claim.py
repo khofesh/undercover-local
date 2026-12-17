@@ -361,12 +361,13 @@ def build_graph(
 def graph_for(
     llm: BaseChatModel | None = None,
     checkpointer: Any = None,
+    version: int | None = None,
 ) -> Any:
-    """Build the claim graph from the backend's instructions."""
-    instructions = main.call("GET", "/api/instructions")["claim"]
+    """Build the claim graph from the run's configuration version."""
+    config = main.configuration(version)
     return build_graph(
-        llm or main.model(),
-        instructions,
+        llm or main.model(config),
+        config["instructions"],
         checkpointer or checkpoints.saver(),
     )
 
@@ -505,6 +506,7 @@ def work_claim(
     claim_id: str,
     run_id: str | None = None,
     llm: BaseChatModel | None = None,
+    version: int | None = None,
 ) -> str:
     """Work one claim, starting a waiting claim or carrying on a saved thread."""
     try:
@@ -526,7 +528,7 @@ def work_claim(
             ) as observation,
             checkpoints.opened() as checkpointer,
         ):
-            graph = graph_for(llm, checkpointer)
+            graph = graph_for(llm, checkpointer, version)
             config = tracing.config(thread_id, "claim-graph")
             reply = work_on_saved(graph, config, current, run_id, checkpointer)
             if reply is None:

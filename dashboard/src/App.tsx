@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type SignedInHandler } from "./api";
 import { ClaimView } from "./ClaimView";
+import { Configuration } from "./Configuration";
 import { EvaluationView } from "./EvaluationView";
 import { useRoute } from "./hooks";
-import { Instructions } from "./Instructions";
 import { Queue } from "./Queue";
 import { Scoreboard } from "./Scoreboard";
 import { SessionProvider } from "./SessionProvider";
+import { Settings } from "./Settings";
 import { SignIn } from "./SignIn";
 
 function page(route: string) {
@@ -15,7 +16,8 @@ function page(route: string) {
   const evaluation = /^#\/scoreboard\/([\w-]+)$/.exec(route);
   if (evaluation?.[1]) return <EvaluationView evaluationId={evaluation[1]} />;
   if (route === "#/scoreboard") return <Scoreboard />;
-  if (route === "#/instructions") return <Instructions />;
+  if (route === "#/configuration") return <Configuration />;
+  if (route === "#/settings") return <Settings />;
   return <Queue />;
 }
 
@@ -74,8 +76,9 @@ export function App() {
     return <SignIn onSignedIn={setHandler} />;
   }
 
-  const onInstructions = route === "#/instructions";
   const onScoreboard = route.startsWith("#/scoreboard");
+  const onConfiguration = route === "#/configuration";
+  const onSettings = route === "#/settings";
 
   return (
     <SessionProvider handler={handler}>
@@ -89,7 +92,9 @@ export function App() {
             <a
               href="#/"
               aria-current={
-                !onInstructions && !onScoreboard ? "page" : undefined
+                !onScoreboard && !onConfiguration && !onSettings
+                  ? "page"
+                  : undefined
               }
             >
               Queue
@@ -101,10 +106,13 @@ export function App() {
               Scoreboard
             </a>
             <a
-              href="#/instructions"
-              aria-current={onInstructions ? "page" : undefined}
+              href="#/configuration"
+              aria-current={onConfiguration ? "page" : undefined}
             >
-              Instructions
+              Configuration
+            </a>
+            <a href="#/settings" aria-current={onSettings ? "page" : undefined}>
+              Settings
             </a>
           </nav>
           <div className="who">

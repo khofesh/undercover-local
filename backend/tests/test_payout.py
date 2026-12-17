@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from backend import db
+from backend import settings
 from backend.models import PayoutLine
 from backend.payout import work_out_payout
 
@@ -188,8 +188,8 @@ def test_amounts_round_to_the_cent():
     ]
 
 
-def test_sign_off_uses_the_company_limit_from_the_data_loader(monkeypatch):
-    monkeypatch.setattr(db, "company", lambda: {"payout_approval_limit": 500.0})
+def test_sign_off_uses_the_current_approval_limit(monkeypatch):
+    monkeypatch.setattr(settings, "approval_limit", lambda: 500.0)
     assert payout("trip_delay", [line("expense", 600)], plan="first").needs_sign_off
     assert not payout("trip_delay", [line("expense", 500)], plan="first").needs_sign_off
 
@@ -240,7 +240,7 @@ def test_payout_operation_matches_the_example(client):
 
 
 def test_payout_operation_sign_off_flag_follows_company_settings(client, monkeypatch):
-    monkeypatch.setattr(db, "company", lambda: {"payout_approval_limit": 400.0})
+    monkeypatch.setattr(settings, "approval_limit", lambda: 400.0)
     response = client.post(
         "/api/payout",
         json={
@@ -306,4 +306,4 @@ def test_payout_operation_validates_benefit_and_line_kind(client):
 
 
 def test_claim_instructions_use_the_payout_tool(client):
-    assert "calculate_payout" in client.get("/api/instructions").json()["claim"]
+    assert "calculate_payout" in client.get("/api/config/claim").json()["instructions"]

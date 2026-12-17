@@ -55,7 +55,9 @@ class RespondingModel(GenericFakeChatModel):
 @pytest.fixture(autouse=True)
 def backend(monkeypatch):
     monkeypatch.setattr(main, "backend", lambda: TestClient(app))
-    monkeypatch.setattr(main, "model", lambda: StubModel(messages=iter([])))
+    monkeypatch.setattr(
+        main, "model", lambda *args, **kwargs: StubModel(messages=iter([]))
+    )
 
 
 def paused_overlimit(client, claim_id="CLM-1001"):
@@ -229,7 +231,7 @@ def test_service_can_resume_a_stopped_claim_on_the_same_thread(client, monkeypat
         ),
         AIMessage(content="Decided: approve."),
     )
-    monkeypatch.setattr(main, "model", lambda: continuation)
+    monkeypatch.setattr(main, "model", lambda *args, **kwargs: continuation)
     monkeypatch.setattr(service, "recover_with_retry", lambda: None)
     with TestClient(service.app) as service_client:
         assert service_client.post("/claims/CLM-1001/resume").status_code == 202
@@ -249,7 +251,9 @@ def test_service_can_resume_a_stopped_claim_on_the_same_thread(client, monkeypat
 
 def test_service_failed_resume_releases_the_claim_to_the_queue(client, monkeypatch):
     crash_mid_claim()
-    monkeypatch.setattr(main, "model", lambda: FailingModel(messages=iter([])))
+    monkeypatch.setattr(
+        main, "model", lambda *args, **kwargs: FailingModel(messages=iter([]))
+    )
     service.resume_now("CLM-1001")
     failed = main.call("GET", "/api/claims/CLM-1001")
     assert failed["status"] == "waiting"
@@ -306,7 +310,12 @@ def test_service_marks_claims_it_is_resuming(client):
 def test_dispatch_start_creates_finishes_and_records_the_run(client, monkeypatch):
     monkeypatch.delenv("MODEL_NAME", raising=False)
     seen: list[tuple[str, int]] = []
-    monkeypatch.setattr(dispatcher, "run", lambda run_id, n: seen.append((run_id, n)))
+
+    def fake(run_id, n, claim_ids=None, version=None):
+        del claim_ids, version
+        seen.append((run_id, n))
+
+    monkeypatch.setattr(dispatcher, "run", fake)
     monkeypatch.setattr(service, "recover_with_retry", lambda: None)
     with TestClient(service.app) as service_client:
         response = service_client.post("/dispatches", json={"n": 5})
@@ -319,6 +328,7 @@ def test_dispatch_start_creates_finishes_and_records_the_run(client, monkeypatch
     assert run["n"] == 5
     assert run["model"] == "openai/gpt-6-luna"
     assert run["reasoning_effort"] == "low"
+    assert run["version"] == 1
     assert run["status"] == "finished"
     assert run["finished_at"]
 
@@ -329,7 +339,7 @@ def test_dispatch_start_creates_finishes_and_records_the_run(client, monkeypatch
     run_id = response.json()["run_id"]
     run = query_run(run_id)
     assert run["model"] == "openrouter/free"
-    assert run["reasoning_effort"] == "none"
+    assert run["reasoning_effort"] == "default"
     assert run["status"] == "finished"
 
 
@@ -358,7 +368,8 @@ def test_dispatch_start_refuses_while_another_run_is_active(client, monkeypatch)
 def test_dispatch_start_marks_the_run_stopped_when_the_dispatcher_fails(
     client, monkeypatch
 ):
-    def fail(run_id, n):
+    def fail(run_id, n, claim_ids=None, version=None):
+        del run_id, n, claim_ids, version
         raise RuntimeError("dispatcher failed")
 
     monkeypatch.setattr(dispatcher, "run", fail)
@@ -375,7 +386,8 @@ def test_evaluation_start_creates_copies_and_finishes_its_run(client, monkeypatc
     monkeypatch.delenv("MODEL_NAME", raising=False)
     seen: list[tuple[str, int, list[str] | None]] = []
 
-    def fake(run_id, n, claim_ids=None):
+    def fake(run_id, n, claim_ids=None, version=None):
+        del version
         seen.append((run_id, n, claim_ids))
 
     monkeypatch.setattr(dispatcher, "run", fake)
@@ -401,6 +413,7 @@ def test_evaluation_start_creates_copies_and_finishes_its_run(client, monkeypatc
     assert run["tiny"] == 1
     assert run["model"] == "openai/gpt-6-luna"
     assert run["reasoning_effort"] == "low"
+    assert run["version"] == 1
     assert run["status"] == "finished"
     saved = [row["claim_id"] for row in query_claims(run_id)]
     assert saved == claim_ids
@@ -500,7 +513,7 @@ def test_service_runs_an_evaluation_without_asking_for_scores(client, monkeypatc
     monkeypatch.setattr(
         main,
         "model",
-        lambda: RespondingModel(messages=iter([]), responder=responder),
+        lambda *args, **kwargs: RespondingModel(messages=iter([]), responder=responder),
     )
     monkeypatch.setattr(main, "backend", RecordingClient)
     monkeypatch.setattr(service, "recover_with_retry", lambda: None)

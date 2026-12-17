@@ -11,11 +11,15 @@ from typing import Annotated, Any
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 
 from agent import claim
-from backend import agent_service, auth, db, scoring
+from backend import agent_service, auth, db, scoring, versions
+from backend import settings as settings_store
 from backend.models import (
     AwaitingPayout,
     Claim,
+    ClaimConfiguration,
     ClaimSummary,
+    ConfigVersion,
+    ConfigVersionIn,
     DecisionIn,
     Dispatch,
     DispatchClaim,
@@ -28,7 +32,6 @@ from backend.models import (
     EvaluationMeasures,
     FinishIn,
     Handler,
-    Instructions,
     ModelCall,
     ModelCallIn,
     PaymentIn,
@@ -41,6 +44,8 @@ from backend.models import (
     RunClaimsIn,
     RunIn,
     Section,
+    SettingIn,
+    Settings,
     SignedInHandler,
     SignInIn,
     SignOutOut,
@@ -104,7 +109,10 @@ def claim_record(conn: sqlite3.Connection, claim_id: str) -> Claim:
             "status": row["status"],
             "attempts": row["attempts"],
             "thread_id": row["thread_id"],
-            "decision": dict(decision) if decision else None,
+            "decision": dict(decision)
+            | {"needs_sign_off": bool(decision["needs_signoff"])}
+            if decision
+            else None,
             "steps": [dict(s) for s in steps],
             "payment": dict(payment) if payment else None,
             "signoff": dict(signoff)
@@ -250,10 +258,116 @@ def calculate_payout(payout: PayoutIn, conn: Conn) -> PayoutResult:
     return work_out_payout(policy, payout.benefit, payout.lines, payout.paid_by_others)
 
 
-@app.get("/api/instructions", operation_id="get_instructions")
-def get_instructions() -> Instructions:
-    """Get the claim agent's instructions."""
-    return Instructions.model_validate(db.instructions())
+@app.get("/api/config/claim", operation_id="get_claim_configuration")
+def get_claim_configuration(conn: Conn) -> ClaimConfiguration:
+    """Get the current configuration the claim agent works from, without scores."""
+    return ClaimConfiguration.model_validate(
+        versions.claim_configuration(versions.current(conn))
+    )
+
+
+@app.get(
+    "/api/config/versions/{version}/claim",
+    operation_id="get_version_configuration",
+)
+def get_version_configuration(version: int, conn: Conn) -> ClaimConfiguration:
+    """Get one configuration version for the claim agent, without scores."""
+    row = versions.row_for(conn, version)
+    if row is None:
+        raise HTTPException(404, f"No configuration version {version}")
+    return ClaimConfiguration.model_validate(versions.claim_configuration(row))
+
+
+def config_version_view(conn: sqlite3.Connection, row: sqlite3.Row) -> ConfigVersion:
+    """Build a config version's API view with its diff and held-out scores."""
+    return ConfigVersion.model_validate(versions.version_detail(conn, row))
+
+
+@app.get("/api/config/versions", operation_id="list_config_versions")
+def list_config_versions(conn: Conn) -> list[ConfigVersion]:
+    """List every configuration version newest first, with diffs and scores."""
+    return [config_version_view(conn, row) for row in versions.rows(conn)]
+
+
+@app.get(
+    "/api/config/versions/{version}",
+    operation_id="get_config_version",
+)
+def get_config_version(version: int, conn: Conn) -> ConfigVersion:
+    """Get one configuration version with its diff and held-out scores."""
+    row = versions.row_for(conn, version)
+    if row is None:
+        raise HTTPException(404, f"No configuration version {version}")
+    return config_version_view(conn, row)
+
+
+@app.get("/api/config/current", operation_id="get_current_config_version")
+def get_current_config_version(conn: Conn) -> ConfigVersion:
+    """Get the current configuration version."""
+    return config_version_view(conn, versions.current(conn))
+
+
+@app.post("/api/config/versions", operation_id="create_config_version")
+def create_config_version(body: ConfigVersionIn, conn: Conn) -> ConfigVersion:
+    """Add a configuration version, used by the service when a change is approved."""
+    allowed = settings_store.allowed_models()
+    if body.model not in allowed or (
+        body.reasoning_effort not in allowed[body.model]["reasoning_efforts"]
+    ):
+        raise HTTPException(
+            422,
+            f"{body.model} at {body.reasoning_effort} is not allowed",
+        )
+    with db.immediate(conn):
+        created = versions.create(
+            conn,
+            body.model_dump(),
+            body.make_current,
+        )
+        return config_version_view(conn, created)
+
+
+def settings_record(conn: sqlite3.Connection) -> Settings:
+    """Build the settings view from the database and data files."""
+    return Settings.model_validate(
+        settings_store.values(conn)
+        | {
+            "models": settings_store.models_list(),
+            "updated": settings_store.metadata(conn),
+            "history": settings_store.history(conn),
+        }
+    )
+
+
+@app.get("/api/settings", operation_id="get_settings")
+def get_settings(conn: Conn) -> Settings:
+    """Get all settings, read-only models and change history."""
+    return settings_record(conn)
+
+
+@app.post("/api/settings/{key}", operation_id="update_setting")
+def update_setting(
+    key: str,
+    body: SettingIn,
+    conn: Conn,
+    handler: auth.HandlerDep,
+) -> Settings:
+    """Change one setting as an authorized handler."""
+    if key not in settings_store.EDITABLE_KEYS:
+        raise HTTPException(404, f"No setting {key}")
+    if not handler["can_approve_over_limit"]:
+        raise HTTPException(
+            403,
+            f"{handler['name']} cannot change settings. Only a handler who can"
+            " sign off payouts over the limit can.",
+        )
+    try:
+        value = settings_store.validate(key, body.value)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    with db.immediate(conn):
+        settings_store.update(conn, key, value, handler["name"])
+    return settings_record(conn)
 
 
 @app.get("/api/handlers", operation_id="list_handlers")
@@ -280,6 +394,7 @@ def run_record(conn: sqlite3.Connection, run_id: str) -> Run:
         status=row["status"],
         started_at=row["started_at"],
         finished_at=row["finished_at"],
+        version=row["version"],
         claim_ids=[claim["claim_id"] for claim in claims],
     )
 
@@ -339,10 +454,11 @@ def create_run(run: RunIn, conn: Conn) -> Run:
         raise HTTPException(422, "An evaluation needs a set.")
     run_id = f"RUN-{uuid.uuid4().hex[:8]}"
     with db.immediate(conn):
+        version = versions.current(conn)["version"]
         conn.execute(
             "INSERT INTO runs"
-            " (run_id, kind, n, set_name, tiny, model, reasoning_effort, status)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'running')",
+            " (run_id, kind, n, set_name, tiny, model, reasoning_effort, status,"
+            " version) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?)",
             (
                 run_id,
                 run.kind,
@@ -351,6 +467,7 @@ def create_run(run: RunIn, conn: Conn) -> Run:
                 int(run.tiny),
                 run.model,
                 run.reasoning_effort,
+                version,
             ),
         )
         if run.kind == "evaluation":
@@ -456,9 +573,10 @@ def release_claim(claim_id: str, release: ReleaseIn, conn: Conn) -> Claim:
             )
             conn.execute(
                 "INSERT INTO decisions"
-                " (claim_id, decision, payout, reason, policy_section)"
-                " VALUES (?, 'refer', 0, ?, 'Left for a handler')",
-                (claim_id, reason),
+                " (claim_id, decision, payout, reason, policy_section,"
+                " needs_signoff, approval_limit)"
+                " VALUES (?, 'refer', 0, ?, 'Left for a handler', 0, ?)",
+                (claim_id, reason, settings_store.approval_limit_for(conn)),
             )
             set_status(conn, claim_id, "decided")
         else:
@@ -537,18 +655,23 @@ def record_decision(claim_id: str, decision: DecisionIn, conn: Conn) -> Claim:
                 return claim_record(conn, claim_id)
             raise HTTPException(409, f"Claim {claim_id} already has a decision")
         require_status(conn, claim_id, "in_progress")
+        limit = settings_store.approval_limit_for(conn)
+        over_limit = payout > limit
         conn.execute(
-            "INSERT INTO decisions (claim_id, decision, payout, reason, policy_section)"
-            " VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO decisions"
+            " (claim_id, decision, payout, reason, policy_section,"
+            " needs_signoff, approval_limit)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 claim_id,
                 decision.decision,
                 payout,
                 decision.reason,
                 decision.policy_section,
+                int(over_limit),
+                limit,
             ),
         )
-        over_limit = payout > db.company()["payout_approval_limit"]
         set_status(conn, claim_id, "awaiting_signoff" if over_limit else "decided")
         return claim_record(conn, claim_id)
 
@@ -560,7 +683,9 @@ def pay_claim(claim_id: str, payment: PaymentIn, conn: Conn) -> Claim:
     with db.immediate(conn):
         find(conn, "claims", "claim_id", claim_id)
         decision = conn.execute(
-            "SELECT decision, payout FROM decisions WHERE claim_id = ?", (claim_id,)
+            "SELECT decision, payout, needs_signoff, approval_limit"
+            " FROM decisions WHERE claim_id = ?",
+            (claim_id,),
         ).fetchone()
         if decision is None or decision["decision"] != "approve":
             raise HTTPException(409, f"Claim {claim_id} has not been approved")
@@ -579,8 +704,12 @@ def pay_claim(claim_id: str, payment: PaymentIn, conn: Conn) -> Claim:
         signoff = conn.execute(
             "SELECT * FROM signoffs WHERE claim_id = ?", (claim_id,)
         ).fetchone()
-        limit = db.company()["payout_approval_limit"]
-        if decision["payout"] > limit and signoff is None:
+        limit = (
+            decision["approval_limit"]
+            if decision["approval_limit"] is not None
+            else settings_store.approval_limit_for(conn)
+        )
+        if decision["needs_signoff"] and signoff is None:
             raise HTTPException(
                 409,
                 f"A payout over ${limit:,.2f} needs a handler's sign-off. "
@@ -690,6 +819,7 @@ def get_current_dispatch(conn: Conn) -> Dispatch:
         reasoning_effort=run["reasoning_effort"],
         started_at=run["started_at"],
         finished_at=run["finished_at"],
+        version=run["version"],
         elapsed=elapsed_seconds(run["started_at"], run["finished_at"]),
         model_cost=float(model_cost),
         work_time=float(work_time),
@@ -773,6 +903,7 @@ def evaluation_base(run: sqlite3.Row, rows: list[sqlite3.Row]) -> dict[str, Any]
         "reasoning_effort": run["reasoning_effort"],
         "started_at": run["started_at"],
         "finished_at": run["finished_at"],
+        "version": run["version"],
         "measures": EvaluationMeasures.model_validate(measures),
     }
 

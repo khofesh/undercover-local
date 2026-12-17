@@ -382,7 +382,7 @@ def test_the_claim_agent_has_no_pay_claim_tool_and_instructions_match():
     assert "pay_claim" not in names
     assert "calculate_payout" in names
     assert "record_decision" in names
-    instructions = main.call("GET", "/api/instructions")["claim"]
+    instructions = main.configuration()["instructions"]
     assert "pay_claim" not in instructions
     assert "sign-off" in instructions
     assert "system pays" in instructions
@@ -390,9 +390,13 @@ def test_the_claim_agent_has_no_pay_claim_tool_and_instructions_match():
 
 def test_instructions_come_from_the_backend(monkeypatch):
     monkeypatch.setattr(
-        db,
-        "instructions",
-        lambda: {"claim": "Served instructions."},
+        main,
+        "configuration",
+        lambda version=None: {
+            "instructions": "Served instructions.",
+            "model": "openai/gpt-6-luna",
+            "reasoning_effort": "low",
+        },
     )
     model = stub(AIMessage(content="Done."))
     seen = []
@@ -422,6 +426,23 @@ def test_agent_never_reads_data():
         assert "evals" not in source.read_text()
 
 
+def test_the_claim_agent_cant_read_the_scoreboard():
+    source = Path(main.__file__).read_text()
+    for forbidden in (
+        "/api/evaluations",
+        "/api/rounds",
+        "/api/settings",
+        "/api/handlers",
+        "eval_decisions",
+        "held_out",
+        "judgments",
+    ):
+        assert forbidden not in source
+    claim_source = Path(claim.__file__).read_text()
+    for forbidden in ("eval_decisions", "held_out", "judgments"):
+        assert forbidden not in claim_source
+
+
 def test_agent_main_does_not_load_dotenv_on_import():
     assert "load_dotenv" not in Path(main.__file__).read_text()
 
@@ -435,9 +456,20 @@ def test_model_name(monkeypatch):
     assert main.model().request_timeout == main.MODEL_TIMEOUT
     assert main.model().rate_limiter is main.RATE_LIMITER
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
-    assert main.model_settings() == ("openrouter/free", "none")
+    assert main.model_settings() == ("openrouter/free", "default")
     assert main.model().model_name == "openrouter/free"
     assert main.model().reasoning_effort is None
+    monkeypatch.delenv("MODEL_NAME")
+    configured = {
+        "model": "openai/gpt-6-luna",
+        "reasoning_effort": "none",
+    }
+    assert main.model(configured).model_name == "openai/gpt-6-luna"
+    assert main.model(configured).reasoning_effort == "none"
+    assert main.model({"model": "x", "reasoning_effort": ""}).reasoning_effort is None
+    monkeypatch.setenv("MODEL_NAME", "openrouter/free")
+    assert main.model(configured).model_name == "openrouter/free"
+    assert main.model(configured).reasoning_effort is None
 
 
 def with_usage(message, prompt: int, completion: int, total: int, cost: float):

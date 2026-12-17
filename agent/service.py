@@ -85,33 +85,32 @@ def create_active_run(body: dict[str, Any]) -> dict[str, Any]:
         return dict(created)
 
 
-def create_dispatch_run(n: int) -> str:
+def create_dispatch_run(n: int) -> dict[str, Any]:
     """Create a dispatch through the backend while holding the run lock."""
-    model, effort = main.model_settings()
-    created = create_active_run(
+    config = main.configuration()
+    return create_active_run(
         {
             "kind": "dispatch",
             "n": n,
             "set_name": None,
             "tiny": False,
-            "model": model,
-            "reasoning_effort": effort,
+            "model": config["model"],
+            "reasoning_effort": config["reasoning_effort"],
         }
     )
-    return str(created["run_id"])
 
 
 def create_evaluation_run(request: EvaluationIn) -> dict[str, Any]:
     """Create an evaluation through the backend while holding the run lock."""
-    model, effort = main.model_settings()
+    config = main.configuration()
     return create_active_run(
         {
             "kind": "evaluation",
             "n": request.n,
             "set_name": request.set_name,
             "tiny": request.tiny,
-            "model": model,
-            "reasoning_effort": effort,
+            "model": config["model"],
+            "reasoning_effort": config["reasoning_effort"],
         }
     )
 
@@ -131,14 +130,12 @@ def run_active(
     run_id: str,
     n: int,
     claim_ids: list[str] | None = None,
+    version: int | None = None,
 ) -> None:
     """Run the dispatcher for a run and finish it."""
     status = "finished"
     try:
-        if claim_ids is None:
-            dispatcher.run(run_id, n)
-        else:
-            dispatcher.run(run_id, n, claim_ids)
+        dispatcher.run(run_id, n, claim_ids, version)
     except Exception:
         status = "stopped"
     finish_active(run_id, status)
@@ -163,8 +160,9 @@ def health() -> dict[str, str]:
 @app.post("/dispatches", operation_id="start_dispatch", status_code=202)
 def start_dispatch(request: DispatchIn, tasks: BackgroundTasks) -> dict[str, str]:
     """Create a dispatch and start its dispatcher in the background."""
-    run_id = create_dispatch_run(request.n)
-    tasks.add_task(run_active, run_id, request.n)
+    created = create_dispatch_run(request.n)
+    run_id = str(created["run_id"])
+    tasks.add_task(run_active, run_id, request.n, None, created.get("version"))
     return {"run_id": run_id}
 
 
@@ -174,7 +172,7 @@ def start_evaluation(request: EvaluationIn, tasks: BackgroundTasks) -> dict[str,
     created = create_evaluation_run(request)
     run_id = str(created["run_id"])
     claim_ids = [str(claim_id) for claim_id in created["claim_ids"]]
-    tasks.add_task(run_active, run_id, request.n, claim_ids)
+    tasks.add_task(run_active, run_id, request.n, claim_ids, created.get("version"))
     return {"run_id": run_id}
 
 

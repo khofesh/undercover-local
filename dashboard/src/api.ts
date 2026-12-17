@@ -212,6 +212,73 @@ export interface SignedInHandler extends Handler {
   email: string;
 }
 
+export interface ConfigDiff {
+  instructions: string[];
+  model_before: string | null;
+  model_after: string;
+  reasoning_effort_before: string | null;
+  reasoning_effort_after: string;
+}
+
+export interface ConfigVersion {
+  version: number;
+  instructions: string;
+  model: string;
+  reasoning_effort: string;
+  reason: string;
+  proposed_by: string;
+  approved_by: string;
+  created_at: string;
+  approved_at: string;
+  current: boolean;
+  diff: ConfigDiff;
+  held_out_scores: Record<string, number | null> | null;
+}
+
+export interface ModelOption {
+  model: string;
+  reasoning_efforts: string[];
+  input_price: number;
+  output_price: number;
+}
+
+export interface ObjectiveSettings {
+  accuracy: number;
+  grade: number;
+}
+
+export interface RatioSettings {
+  accuracy: number;
+  grade: number;
+  cost_per_claim: number;
+  seconds_per_claim: number;
+}
+
+export interface SettingMeta {
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface SettingChange {
+  key: string;
+  old_value: unknown;
+  new_value: unknown;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface Settings {
+  approval_limit: number;
+  objectives: ObjectiveSettings;
+  noise: RatioSettings;
+  tolerance: RatioSettings;
+  spending_limit: number;
+  evaluation_concurrency: number;
+  models: ModelOption[];
+  updated: Record<string, SettingMeta>;
+  history: SettingChange[];
+}
+
 async function parse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = (await response.json()) as { detail?: string };
@@ -267,7 +334,11 @@ export const api = {
       set_name: setName,
       tiny,
     }),
-  getInstructions: () => request<Instructions>("/api/instructions"),
+  listConfigVersions: () => request<ConfigVersion[]>("/api/config/versions"),
+  getCurrentConfig: () => request<ConfigVersion>("/api/config/current"),
+  getSettings: () => request<Settings>("/api/settings"),
+  updateSetting: (key: string, value: unknown) =>
+    post<Settings>(`/api/settings/${key}`, { value }),
   listHandlers: () => request<Handler[]>("/api/handlers"),
   runAgent: (id: string) =>
     post<{ thread_id: string }>(`/api/claims/${id}/run`),

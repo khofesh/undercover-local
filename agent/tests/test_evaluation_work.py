@@ -87,7 +87,7 @@ def test_held_approval_copy_finishes_with_its_checkpoint_thread_cleared(monkeypa
     monkeypatch.setattr(
         main,
         "model",
-        lambda: RespondingModel(messages=iter([]), responder=responder),
+        lambda *args, **kwargs: RespondingModel(messages=iter([]), responder=responder),
     )
     dispatcher.run(run["run_id"], 5, run["claim_ids"])
     main.call("POST", f"/api/runs/{run['run_id']}/finish", {"status": "finished"})
@@ -135,7 +135,7 @@ def test_a_failed_copy_behaves_as_a_dispatch_failure(monkeypatch):
     monkeypatch.setattr(
         main,
         "model",
-        lambda: RespondingModel(messages=iter([]), responder=responder),
+        lambda *args, **kwargs: RespondingModel(messages=iter([]), responder=responder),
     )
     dispatcher.run(run["run_id"], 1, [copy_id])
     copy = main.call("GET", f"/api/claims/{copy_id}")

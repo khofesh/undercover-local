@@ -94,13 +94,13 @@ def fan_out(state: Dispatch) -> list[Send]:
     return [Send("work_claim", claim_id) for claim_id in state["claims"]]
 
 
-def work_node(run_id: str):
+def work_node(run_id: str, version: int | None = None):
     """Build the worker node for one run."""
 
     def work_claim(claim_id: str, runtime: Runtime) -> dict[str, Any]:
         attempt = runtime.execution_info.node_attempt if runtime.execution_info else 1
         try:
-            claim.work_claim(claim_id, run_id)
+            claim.work_claim(claim_id, run_id, version=version)
         except RATE_LIMIT_ERRORS as error:
             if attempt >= RETRY_POLICY.max_attempts:
                 return leave_in_progress(claim_id, NodeError("work_claim", error))
@@ -110,7 +110,7 @@ def work_node(run_id: str):
             if current["status"] != "waiting":
                 return {}
             try:
-                claim.work_claim(claim_id, run_id)
+                claim.work_claim(claim_id, run_id, version=version)
             except RATE_LIMIT_ERRORS as error:
                 if attempt >= RETRY_POLICY.max_attempts:
                     return leave_in_progress(claim_id, NodeError("work_claim", error))
@@ -127,13 +127,17 @@ def leave_in_progress(_: Any, error: NodeError) -> dict[str, Any]:
     return {}
 
 
-def build(run_id: str, claim_ids: list[str] | None = None) -> Any:
+def build(
+    run_id: str,
+    claim_ids: list[str] | None = None,
+    version: int | None = None,
+) -> Any:
     """Compile the dispatcher graph for one dispatch or evaluation."""
     builder = StateGraph(Dispatch)
     builder.add_node("list_claims", list_node(run_id, claim_ids))
     builder.add_node(
         "work_claim",
-        cast("Any", work_node(run_id)),
+        cast("Any", work_node(run_id, version)),
         retry_policy=RETRY_POLICY,
         error_handler=cast("Any", leave_in_progress),
     )
@@ -143,6 +147,11 @@ def build(run_id: str, claim_ids: list[str] | None = None) -> Any:
     return builder.compile()
 
 
-def run(run_id: str, n: int, claim_ids: list[str] | None = None) -> None:
+def run(
+    run_id: str,
+    n: int,
+    claim_ids: list[str] | None = None,
+    version: int | None = None,
+) -> None:
     """Run the dispatcher with up to n claim agents working at once."""
-    build(run_id, claim_ids).invoke({}, {"max_concurrency": n})
+    build(run_id, claim_ids, version).invoke({}, {"max_concurrency": n})

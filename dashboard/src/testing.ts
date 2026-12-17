@@ -3,11 +3,13 @@ import { vi } from "vitest";
 import type {
   Claim,
   ClaimSummary,
+  ConfigVersion,
   Dispatch,
   DispatchClaim,
   Evaluation,
   EvaluationClaim,
   EvaluationDetail,
+  Settings,
   SignedInHandler,
 } from "./api";
 import { SessionProvider } from "./SessionProvider";
@@ -130,6 +132,89 @@ export function claim(overrides: Partial<Claim> = {}): Claim {
     signoff: null,
     original_claim_id: null,
     evaluation_id: null,
+    ...overrides,
+  };
+}
+
+export function configVersion(
+  overrides: Partial<ConfigVersion> = {},
+): ConfigVersion {
+  return {
+    version: 1,
+    instructions: "You are the UnderCover Agent.",
+    model: "openai/gpt-6-luna",
+    reasoning_effort: "low",
+    reason: "Initial version",
+    proposed_by: "System",
+    approved_by: "System",
+    created_at: "2026-12-01 10:00:00",
+    approved_at: "2026-12-01 10:00:00",
+    current: true,
+    diff: {
+      instructions: [],
+      model_before: null,
+      model_after: "openai/gpt-6-luna",
+      reasoning_effort_before: null,
+      reasoning_effort_after: "low",
+    },
+    held_out_scores: null,
+    ...overrides,
+  };
+}
+
+export function settingsData(overrides: Partial<Settings> = {}): Settings {
+  return {
+    approval_limit: 1000,
+    objectives: { accuracy: 0.6, grade: 1 },
+    noise: {
+      accuracy: 0.1,
+      grade: 0.15,
+      cost_per_claim: 0.15,
+      seconds_per_claim: 0.15,
+    },
+    tolerance: {
+      accuracy: 0.1,
+      grade: 0.15,
+      cost_per_claim: 1,
+      seconds_per_claim: 0.25,
+    },
+    spending_limit: 0.5,
+    evaluation_concurrency: 25,
+    models: [
+      {
+        model: "openai/gpt-6-luna",
+        reasoning_efforts: ["none", "low", "medium"],
+        input_price: 0.1,
+        output_price: 0.5,
+      },
+    ],
+    updated: {
+      approval_limit: {
+        updated_by: "System",
+        updated_at: "2026-12-01 10:00:00",
+      },
+      objectives: {
+        updated_by: "System",
+        updated_at: "2026-12-01 10:00:00",
+      },
+      noise: {
+        updated_by: "System",
+        updated_at: "2026-12-01 10:00:00",
+      },
+      tolerance: {
+        updated_by: "System",
+        updated_at: "2026-12-01 10:00:00",
+      },
+      spending_limit: {
+        updated_by: "System",
+        updated_at: "2026-12-01 10:00:00",
+      },
+      evaluation_concurrency: {
+        updated_by: "System",
+        updated_at: "2026-12-01 10:00:00",
+      },
+    },
+    history: [],
     ...overrides,
   };
 }
