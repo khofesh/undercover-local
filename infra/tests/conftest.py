@@ -17,9 +17,9 @@ def isolated(tmp_path, monkeypatch):
     for name in [
         *manage.CREDENTIAL_VARIABLES,
         "AWS_ENDPOINT_URL",
-        "UNDERCOVER_EMULATOR",
     ]:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("UNDERCOVER_EMULATOR", "native")
     monkeypatch.delenv("UNDERCOVER_TARGET", raising=False)
     monkeypatch.setenv("DB_PASSWORD", PASSWORD)
 

@@ -86,11 +86,9 @@ def emulator_mode() -> str:
 
 
 def emulator_healthy() -> bool:
-    ca = emulator_home() / "ca.pem"
-    if not ca.exists():
-        return False
-    context = ssl.create_default_context(cafile=ca)
+    # The emulator writes its certificate as it starts and deletes it as it stops.
     try:
+        context = ssl.create_default_context(cafile=emulator_home() / "ca.pem")
         with urllib.request.urlopen(  # noqa: S310
             f"{EMULATOR_URL}/__admin/health", context=context, timeout=2
         ) as response:

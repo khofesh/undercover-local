@@ -64,6 +64,7 @@ def test_use_emulator_drops_real_aws_settings(monkeypatch, emulator_ca):
 
 
 def test_emulator_mode(monkeypatch):
+    monkeypatch.delenv("UNDERCOVER_EMULATOR")
     monkeypatch.setattr(manage.shutil, "which", lambda name: "/usr/bin/aws-emulator")
     assert manage.emulator_mode() == "native"
     monkeypatch.setattr(manage.shutil, "which", lambda name: None)

@@ -138,13 +138,15 @@ Notes: the AWS plan is checked by `terraform -chdir=infra test`, with a stand-in
 
 ## Phase 3: The notebooks' connection
 
-- [ ] `connect()` on the emulator returns a session for account `000000000000`, even with real AWS settings in the environment
-- [ ] `database_url()` gives an address that psycopg can connect to
-- [ ] After `connect()`, `requests` reaches both an emulator Function URL and a public HTTPS site
-- [ ] `needs_aws()` stops a cell on the emulator and does nothing on `aws`
-- [ ] With nothing running, `connect()` says to run `uv run infra/manage.py up`
-- [ ] The tests for the helper use stand-ins, so `npm run check` needs no emulator, Terraform or AWS
-- [ ] `npm run check` is green, and the product still runs on SQLite
+- [x] `connect()` on the emulator returns a session for account `000000000000`, even with real AWS settings in the environment
+- [x] `database_url()` gives an address that psycopg can connect to
+- [x] After `connect()`, `requests` reaches both an emulator Function URL and a public HTTPS site
+- [x] `needs_aws()` stops a cell on the emulator and does nothing on `aws`
+- [x] With nothing running, `connect()` says to run `uv run infra/manage.py up`
+- [x] The tests for the helper use stand-ins, so `npm run check` needs no emulator, Terraform or AWS
+- [x] `npm run check` is green, and the product still runs on SQLite
+
+Checked live on the emulator from `labs/`, as a notebook runs: with made-up AWS keys, a profile and `eu-west-2` in the environment, `connect()` returned a session for `000000000000` in `us-east-1`; psycopg connected to `database_url()` over verified TLS; `requests` and `httpx` reached a Function URL on the emulator (`https://127.0.0.1:<port>/_aws/lambda-url/...`) and public HTTPS sites. A public Function URL needs both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` with `InvokedViaFunctionUrl`, as on AWS. The helper's tests also pass with no Terraform, emulator, Docker or AWS CLI on `PATH`.
 
 Then stop. Week 2's builds go ahead on SQLite.
 
