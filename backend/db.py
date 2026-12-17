@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS runs (
     started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at TEXT,
     version INTEGER,
+    round_id TEXT,
     judge_cost REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS run_claims (
@@ -168,6 +169,57 @@ CREATE TABLE IF NOT EXISTS settings_history (
     new_value TEXT NOT NULL,
     updated_by TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS recipe_versions (
+    version INTEGER PRIMARY KEY,
+    recipe TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    proposed_by TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS rounds (
+    round_id TEXT PRIMARY KEY,
+    recipe_version INTEGER NOT NULL,
+    settings TEXT NOT NULL,
+    tried_version INTEGER,
+    reason TEXT,
+    held_out_before TEXT,
+    held_out_after TEXT,
+    verdict TEXT,
+    why TEXT,
+    cost REAL NOT NULL DEFAULT 0,
+    proposal TEXT,
+    stage TEXT NOT NULL,
+    status TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    started_by TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    first_evaluations_needed INTEGER NOT NULL DEFAULT 0,
+    first_evaluations_done INTEGER NOT NULL DEFAULT 0,
+    evaluations_done INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS round_approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_id TEXT NOT NULL REFERENCES rounds,
+    proposal_kind TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    handler_id TEXT NOT NULL,
+    handler_name TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS improver_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_id TEXT NOT NULL REFERENCES rounds,
+    model TEXT NOT NULL,
+    prompt_tokens INTEGER NOT NULL,
+    completion_tokens INTEGER NOT NULL,
+    total_tokens INTEGER NOT NULL,
+    cost REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -307,7 +359,11 @@ def retire_old_runs(conn: sqlite3.Connection) -> None:
     add_columns(
         conn,
         "runs",
-        (("version", "INTEGER"), ("judge_cost", "REAL NOT NULL DEFAULT 0")),
+        (
+            ("version", "INTEGER"),
+            ("round_id", "TEXT"),
+            ("judge_cost", "REAL NOT NULL DEFAULT 0"),
+        ),
     )
 
 
@@ -372,6 +428,8 @@ def init() -> None:
                 seed_settings(conn)
             if conn.execute("SELECT COUNT(*) FROM config_versions").fetchone()[0] == 0:
                 seed_config_versions(conn)
+            if conn.execute("SELECT COUNT(*) FROM recipe_versions").fetchone()[0] == 0:
+                seed_recipe_versions(conn)
     conn.close()
 
 
@@ -434,11 +492,27 @@ def seed_config_versions(conn: sqlite3.Connection) -> None:
     )
 
 
+def recipe_text() -> str:
+    """Return the seeded version 1 recipe file."""
+    return (INSTRUCTIONS / "recipe.md").read_text(encoding="utf-8")
+
+
+def seed_recipe_versions(conn: sqlite3.Connection) -> None:
+    """Seed version 1 of the improver's recipe."""
+    conn.execute(
+        "INSERT INTO recipe_versions"
+        " (version, recipe, reason, proposed_by, approved_by)"
+        " VALUES (1, ?, 'Initial recipe', 'System', 'System')",
+        (recipe_text(),),
+    )
+
+
 def seed(conn: sqlite3.Connection) -> None:
     """Load the queue and reference data, and the answer-key tables."""
     seed_handlers(conn)
     seed_settings(conn)
     seed_config_versions(conn)
+    seed_recipe_versions(conn)
     conn.executemany(
         "INSERT INTO policies VALUES (?, ?)",
         [(p["policy_id"], json.dumps(p)) for p in load("policies.json")],

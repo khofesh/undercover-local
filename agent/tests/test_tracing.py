@@ -232,3 +232,40 @@ def test_claim_work_in_a_run_tags_the_trace_and_alone_has_no_run_tag(
         "claim-agent",
         "claim-agent",
     ]
+
+
+def test_claim_work_in_a_round_is_tagged_with_both_run_and_round(
+    tracing_on, fake, monkeypatch
+):
+    client, propagated, attached = fake
+    del attached
+    monkeypatch.setattr(main, "backend", lambda: TestClient(app))
+
+    model = StubModel(
+        messages=iter(
+            [
+                tool_call(
+                    "record_decision",
+                    claim_id="CLM-1001",
+                    decision="decline",
+                    payout=0,
+                    reason="Excluded.",
+                    policy_section="Section 4, General Exclusions",
+                ),
+                AIMessage(content="Decided: decline."),
+            ]
+        )
+    )
+    control = claim.RoundControl("RND-round1")
+    claim.work_claim("CLM-1001", "RUN-12345678", model, control=control)
+    claim_calls = [
+        entry for entry in propagated if entry["trace_name"] == "claim-agent"
+    ]
+    assert len(claim_calls) == 1
+    entry = claim_calls[0]
+    assert entry["session_id"].startswith("CLM-1001-")
+    assert entry["metadata"]["run_id"] == "RUN-12345678"
+    assert entry["metadata"]["round_id"] == "RND-round1"
+    assert entry["metadata"]["langfuse_tags"] == ["RUN-12345678", "RND-round1"]
+    assert entry["tags"] == ["RUN-12345678", "RND-round1"]
+    assert [item["name"] for item in client.started] == ["claim-agent"]

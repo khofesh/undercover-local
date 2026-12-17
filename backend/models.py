@@ -233,6 +233,7 @@ class Run(BaseModel):
     started_at: str
     finished_at: str | None
     version: int | None
+    round_id: str | None
     claim_ids: list[str]
 
 
@@ -275,11 +276,133 @@ class ConfigVersionIn(BaseModel):
     make_current: bool
 
 
+class RoundProposal(BaseModel):
+    kind: Literal["change", "recipe"]
+    reason: str
+    instructions: str | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
+    recipe: str | None = None
+    instructions_diff: list[str]
+    model_before: str | None = None
+    model_after: str | None = None
+    reasoning_effort_before: str | None = None
+    reasoning_effort_after: str | None = None
+
+
+class RoundApproval(BaseModel):
+    proposal_kind: Literal["change", "recipe"]
+    decision: Literal["approve", "reject"]
+    handler_id: str
+    handler_name: str
+    reason: str
+    decided_at: str
+
+
 class ModelOption(BaseModel):
     model: str
     reasoning_efforts: list[str]
     input_price: float
     output_price: float
+
+
+class Round(BaseModel):
+    round_id: str
+    status: Literal["open", "finished", "stopped"]
+    stage: str
+    recipe_version: int
+    recipe: str
+    settings: dict[str, Any]
+    tried_version: int | None
+    reason: str | None
+    held_out_before: dict[str, float | None] | None
+    held_out_after: dict[str, float | None] | None
+    verdict: str | None
+    why: str | None
+    cost: float
+    proposal: RoundProposal | None
+    approvals: list[RoundApproval]
+    thread_id: str
+    started_by: str
+    started_at: str
+    finished_at: str | None
+    first_evaluations_done: int
+    first_evaluations_needed: int
+    first_evaluations_total: int
+    first_evaluations_remaining: list[str]
+    evaluations_done: int
+    evaluations_total: int
+    current_version: int
+    models_allowed: list[ModelOption]
+
+
+class RecipeVersion(BaseModel):
+    version: int
+    recipe: str
+    reason: str
+    proposed_by: str
+    approved_by: str
+    created_at: str
+    approved_at: str
+    diff: list[str]
+
+
+class StartedRound(BaseModel):
+    round_id: str
+
+
+class RoundServiceStartIn(BaseModel):
+    thread_id: str
+    started_by: str
+
+
+class RoundProgressIn(BaseModel):
+    stage: str
+    first_evaluations_done: int = Field(ge=0)
+    evaluations_done: int = Field(ge=0)
+
+
+class RoundProposalIn(BaseModel):
+    proposal_kind: Literal["change", "recipe"]
+    proposal: dict[str, Any]
+    stage: str
+
+
+class RoundApprovalIn(BaseModel):
+    proposal_kind: Literal["change", "recipe"]
+    decision: Literal["approve", "reject"]
+    handler_id: str
+    handler_name: str
+    reason: str
+
+
+class RoundDecisionIn(BaseModel):
+    kind: Literal["change", "recipe"]
+    decision: Literal["approve", "reject"]
+    reason: str
+
+
+class RoundVerdictIn(BaseModel):
+    tried_version: int
+    evaluations_stopped: bool
+    unaffordable: bool
+
+
+class RoundFinishIn(BaseModel):
+    status: Literal["finished", "stopped"]
+
+
+class RoundEvaluationIn(BaseModel):
+    version: int
+    set_name: SetName
+
+
+class ImproverCallIn(BaseModel):
+    model: str
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+    total_tokens: int = Field(ge=0)
+    cost: float = Field(ge=0)
 
 
 class ObjectiveSettings(BaseModel):

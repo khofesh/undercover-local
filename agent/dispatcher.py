@@ -15,6 +15,7 @@ from agent import claim, main
 
 RATE_LIMIT_ERRORS = (ModelRateLimitError, ModelTimeoutError)
 RETRY_POLICY = RetryPolicy(max_attempts=3, retry_on=RATE_LIMIT_ERRORS)
+HTTP_CONFLICT = 409
 _resuming: set[str] = set()
 _resuming_guard = threading.Lock()
 
@@ -94,29 +95,76 @@ def fan_out(state: Dispatch) -> list[Send]:
     return [Send("work_claim", claim_id) for claim_id in state["claims"]]
 
 
-def work_node(run_id: str, version: int | None = None):
+def refused_by_round(error: Exception, control: claim.RoundControl | None) -> bool:
+    """Say whether a round's stop or spending limit refused a claim."""
+    if control is None:
+        return False
+    if control.stopped.is_set():
+        return True
+    return isinstance(error, main.BackendError) and error.status_code == HTTP_CONFLICT
+
+
+def retry_failure(
+    claim_id: str, error: Exception, attempt: int
+) -> dict[str, Any] | None:
+    """Handle a rate-limit error, retrying or leaving the claim in progress."""
+    if isinstance(error, RATE_LIMIT_ERRORS):
+        if attempt >= RETRY_POLICY.max_attempts:
+            return leave_in_progress(claim_id, NodeError("work_claim", error))
+        raise error
+    return None
+
+
+def second_attempt(
+    claim_id: str,
+    error: Exception,
+    work_one: Any,
+    attempt: int,
+    round_control: claim.RoundControl | None,
+) -> dict[str, Any]:
+    """Try a claim once more in the same dispatch after a failure."""
+    if refused_by_round(error, round_control):
+        return {}
+    current = main.call("GET", f"/api/claims/{claim_id}")
+    if current["status"] != "waiting":
+        return {}
+    try:
+        work_one(claim_id)
+    except claim.RoundStopped:
+        return {}
+    except Exception as second:
+        handled = retry_failure(claim_id, second, attempt)
+        return {} if handled is None else handled
+    return {}
+
+
+def work_node(
+    run_id: str,
+    version: int | None = None,
+    round_control: claim.RoundControl | None = None,
+):
     """Build the worker node for one run."""
 
+    def work_one(claim_id: str) -> Any:
+        if round_control is None:
+            return claim.work_claim(claim_id, run_id, version=version)
+        return claim.work_claim(
+            claim_id, run_id, version=version, control=round_control
+        )
+
     def work_claim(claim_id: str, runtime: Runtime) -> dict[str, Any]:
+        if round_control is not None and round_control.stopped.is_set():
+            return {}
         attempt = runtime.execution_info.node_attempt if runtime.execution_info else 1
         try:
-            claim.work_claim(claim_id, run_id, version=version)
-        except RATE_LIMIT_ERRORS as error:
-            if attempt >= RETRY_POLICY.max_attempts:
-                return leave_in_progress(claim_id, NodeError("work_claim", error))
-            raise
-        except Exception:
-            current = main.call("GET", f"/api/claims/{claim_id}")
-            if current["status"] != "waiting":
-                return {}
-            try:
-                claim.work_claim(claim_id, run_id, version=version)
-            except RATE_LIMIT_ERRORS as error:
-                if attempt >= RETRY_POLICY.max_attempts:
-                    return leave_in_progress(claim_id, NodeError("work_claim", error))
-                raise
-            except Exception:
-                return {}
+            work_one(claim_id)
+        except claim.RoundStopped:
+            return {}
+        except Exception as error:
+            handled = retry_failure(claim_id, error, attempt)
+            if handled is not None:
+                return handled
+            return second_attempt(claim_id, error, work_one, attempt, round_control)
         return {}
 
     return work_claim
@@ -131,13 +179,14 @@ def build(
     run_id: str,
     claim_ids: list[str] | None = None,
     version: int | None = None,
+    round_control: claim.RoundControl | None = None,
 ) -> Any:
     """Compile the dispatcher graph for one dispatch or evaluation."""
     builder = StateGraph(Dispatch)
     builder.add_node("list_claims", list_node(run_id, claim_ids))
     builder.add_node(
         "work_claim",
-        cast("Any", work_node(run_id, version)),
+        cast("Any", work_node(run_id, version, round_control)),
         retry_policy=RETRY_POLICY,
         error_handler=cast("Any", leave_in_progress),
     )
@@ -152,6 +201,7 @@ def run(
     n: int,
     claim_ids: list[str] | None = None,
     version: int | None = None,
+    round_control: claim.RoundControl | None = None,
 ) -> None:
     """Run the dispatcher with up to n claim agents working at once."""
-    build(run_id, claim_ids, version).invoke({}, {"max_concurrency": n})
+    build(run_id, claim_ids, version, round_control).invoke({}, {"max_concurrency": n})

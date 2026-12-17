@@ -4,6 +4,10 @@ from backend import db
 
 TABLES = (
     "sessions",
+    "improver_calls",
+    "round_approvals",
+    "rounds",
+    "recipe_versions",
     "settings_history",
     "settings",
     "config_versions",

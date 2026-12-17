@@ -18,6 +18,15 @@ RATE_LIMITER = InMemoryRateLimiter(requests_per_second=0.3, max_bucket_size=1)
 STEP_LENGTH = 400
 
 
+class BackendError(Exception):
+    """The backend refused a call or returned an error status."""
+
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
 def backend() -> httpx.Client:
     """Return a client for the UnderCover backend."""
     return httpx.Client(base_url=BACKEND_URL, timeout=30)
@@ -33,10 +42,15 @@ def api(method: str, path: str, body: dict[str, Any] | None = None) -> str:
 
 
 def call(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-    """Call the backend for the runner, raising on an error."""
+    """Call the backend for the runner, raising BackendError on an error."""
     with backend() as client:
         response = client.request(method, path, json=body)
-    response.raise_for_status()
+    if response.is_error:
+        try:
+            detail = str(response.json().get("detail", response.text))
+        except ValueError:
+            detail = response.text
+        raise BackendError(response.status_code, detail)
     return response.json()
 
 

@@ -1,6 +1,7 @@
 """The claim agent: a LangGraph graph that works one claim and saves its progress."""
 
 import json
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,6 +31,24 @@ DOCUMENTS = {
 }
 MODEL_CALL_LIMIT = 30
 RATE_LIMIT_ERRORS = (ModelRateLimitError, ModelTimeoutError)
+
+
+class RoundStopped(Exception):
+    """Raised when work in a stopped round must not start a model call."""
+
+
+class RoundControl:
+    """The service's stop flag for one round's work."""
+
+    def __init__(self, round_id: str):
+        self.round_id = round_id
+        self.stopped = threading.Event()
+
+    def check(self) -> None:
+        """Stop work in hand when a handler has stopped the round."""
+        if self.stopped.is_set():
+            raise RoundStopped()
+
 
 Benefit = Literal[
     "trip_cancellation",
@@ -231,10 +250,17 @@ def usage_of(reply: AIMessage) -> dict[str, int | float]:
     }
 
 
-def make_agent(instructions: str, model: Any, model_name: str):
+def make_agent(
+    instructions: str,
+    model: Any,
+    model_name: str,
+    control: RoundControl | None = None,
+):
     """Build the model node, bound to the claim agent's tools."""
 
     def agent(state: ClaimState) -> dict[str, Any]:
+        if control is not None:
+            control.check()
         calls = state.get("model_calls", 0)
         if calls >= MODEL_CALL_LIMIT:
             raise ModelCallLimitExceededError(calls, calls, None, MODEL_CALL_LIMIT)
@@ -340,12 +366,13 @@ def build_graph(
     llm: BaseChatModel,
     instructions: str,
     checkpointer: Any = None,
+    control: RoundControl | None = None,
 ) -> Any:
     """Build the claim graph with the checkpointer attached."""
     model = llm.bind_tools(TOOLS)
     model_name = getattr(llm, "model_name", None) or main.model_settings()[0]
     builder = StateGraph(ClaimState)
-    builder.add_node("agent", make_agent(instructions, model, model_name))
+    builder.add_node("agent", make_agent(instructions, model, model_name, control))
     builder.add_node("tools", tools_node)
     builder.add_node("check", check)
     builder.add_node("approval", approval)
@@ -362,6 +389,7 @@ def graph_for(
     llm: BaseChatModel | None = None,
     checkpointer: Any = None,
     version: int | None = None,
+    control: RoundControl | None = None,
 ) -> Any:
     """Build the claim graph from the run's configuration version."""
     config = main.configuration(version)
@@ -369,6 +397,7 @@ def graph_for(
         llm or main.model(config),
         config["instructions"],
         checkpointer or checkpoints.saver(),
+        control,
     )
 
 
@@ -380,12 +409,23 @@ def reply_of(messages: list[AnyMessage]) -> str:
     return ""
 
 
-def metadata_of(claim_id: str, thread_id: str, run_id: str | None) -> dict[str, Any]:
+def metadata_of(
+    claim_id: str,
+    thread_id: str,
+    run_id: str | None,
+    round_id: str | None = None,
+) -> dict[str, Any]:
     """Build the claim work's tracing metadata."""
     metadata: dict[str, Any] = {"claim_id": claim_id, "thread_id": thread_id}
+    tags: list[str] = []
     if run_id is not None:
         metadata["run_id"] = run_id
-        metadata["langfuse_tags"] = [run_id]
+        tags.append(run_id)
+    if round_id is not None:
+        metadata["round_id"] = round_id
+        tags.append(round_id)
+    if tags:
+        metadata["langfuse_tags"] = tags
     return metadata
 
 
@@ -507,8 +547,12 @@ def work_claim(
     run_id: str | None = None,
     llm: BaseChatModel | None = None,
     version: int | None = None,
+    control: RoundControl | None = None,
 ) -> str:
     """Work one claim, starting a waiting claim or carrying on a saved thread."""
+    if control is not None:
+        control.check()
+    round_id = control.round_id if control is not None else None
     try:
         current = main.call("GET", f"/api/claims/{claim_id}")
         if current["status"] == "waiting":
@@ -518,7 +562,7 @@ def work_claim(
         thread_id = current["thread_id"]
         if not thread_id:
             raise RuntimeError(f"Claim {claim_id} has no thread to work on.")
-        metadata = metadata_of(claim_id, thread_id, run_id)
+        metadata = metadata_of(claim_id, thread_id, run_id, round_id)
         with (
             tracing.agent(
                 "claim-agent",
@@ -528,7 +572,7 @@ def work_claim(
             ) as observation,
             checkpoints.opened() as checkpointer,
         ):
-            graph = graph_for(llm, checkpointer, version)
+            graph = graph_for(llm, checkpointer, version, control)
             config = tracing.config(thread_id, "claim-graph")
             reply = work_on_saved(graph, config, current, run_id, checkpointer)
             if reply is None:
@@ -542,8 +586,10 @@ def work_claim(
                 }
             )
             return reply
-    except RATE_LIMIT_ERRORS:
+    except (*RATE_LIMIT_ERRORS, RoundStopped):
         raise
     except Exception as error:
+        if control is not None and control.stopped.is_set():
+            raise RoundStopped() from error
         fail(claim_id, error)
         raise
