@@ -3,13 +3,12 @@
 import hashlib
 import hmac
 import secrets
-import sqlite3
-from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, Response
 
 from backend import db
+from backend.dependencies import Database
 
 COOKIE = "undercover_session"
 SESSION_HOURS = 12
@@ -22,13 +21,7 @@ def hash_password(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
 
 
-def now_text(offset_hours: int = 0) -> str:
-    """Return the current UTC time as a sortable SQLite timestamp."""
-    moment = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=offset_hours)
-    return moment.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def public_handler(row: sqlite3.Row) -> dict[str, Any]:
+def public_handler(row: db.Row) -> dict[str, Any]:
     """Return a handler's public account fields."""
     return {
         "handler_id": row["handler_id"],
@@ -39,7 +32,7 @@ def public_handler(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def no_password_set(conn: sqlite3.Connection) -> bool:
+def no_password_set(conn: db.Connection) -> bool:
     """Say whether no handler has a password hash yet."""
     row = conn.execute(
         "SELECT COUNT(*) AS count FROM handlers WHERE password_hash IS NOT NULL"
@@ -47,9 +40,7 @@ def no_password_set(conn: sqlite3.Connection) -> bool:
     return int(row["count"]) == 0
 
 
-def authenticate(
-    conn: sqlite3.Connection, email: str, password: str
-) -> sqlite3.Row | None:
+def authenticate(conn: db.Connection, email: str, password: str) -> db.Row | None:
     """Return the handler when the password matches, else None."""
     row = conn.execute(
         "SELECT * FROM handlers WHERE lower(email) = lower(?)", (email.strip(),)
@@ -68,14 +59,14 @@ def authenticate(
     return None
 
 
-def create_session(conn: sqlite3.Connection, handler_id: str) -> str:
+def create_session(conn: db.Connection, handler_id: str) -> str:
     """Store a session token's hash and return the token for the cookie."""
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     conn.execute(
         "INSERT INTO sessions (token_hash, handler_id, expires_at, created_at)"
         " VALUES (?, ?, ?, ?)",
-        (token_hash, handler_id, now_text(SESSION_HOURS), now_text()),
+        (token_hash, handler_id, db.now_text(SESSION_HOURS), db.now_text()),
     )
     return token
 
@@ -97,7 +88,7 @@ def set_session_cookie(response: Response, request: Request, token: str) -> None
     )
 
 
-def delete_session(conn: sqlite3.Connection, token: str) -> None:
+def delete_session(conn: db.Connection, token: str) -> None:
     """Delete one session by its browser token."""
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
@@ -105,7 +96,7 @@ def delete_session(conn: sqlite3.Connection, token: str) -> None:
 
 def signed_in_handler(
     request: Request,
-    conn: Annotated[sqlite3.Connection, Depends(db.connection)],
+    conn: Database,
 ) -> dict[str, Any]:
     """Turn the session cookie into the signed-in handler, or refuse with 401."""
     token = request.cookies.get(COOKIE)
@@ -115,7 +106,7 @@ def signed_in_handler(
     row = conn.execute(
         "SELECT h.* FROM sessions s JOIN handlers h ON h.handler_id = s.handler_id"
         " WHERE s.token_hash = ? AND s.expires_at > ?",
-        (token_hash, now_text()),
+        (token_hash, db.now_text()),
     ).fetchone()
     if row is None:
         raise HTTPException(401, "Sign in required.")

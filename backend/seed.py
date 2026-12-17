@@ -33,9 +33,9 @@ def run() -> None:
     """Reset every table and seed from data/ in one transaction."""
     conn = db.connect()
     try:
-        conn.executescript(db.SCHEMA)
+        db.create_tables(conn)
         db.migrate(conn)
-        with db.immediate(conn):
+        with conn.write():
             for table in TABLES:
                 conn.execute(f"DELETE FROM {table}")  # noqa: S608
             db.seed(conn)

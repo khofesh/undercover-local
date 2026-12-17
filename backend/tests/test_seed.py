@@ -187,7 +187,7 @@ def test_seed_while_another_connection_is_open(client):
     conn.execute("BEGIN")
     assert len(conn.execute("SELECT * FROM claims").fetchall()) == 25
     seed.run()
-    conn.commit()
+    conn.execute("COMMIT")
     conn.close()
     assert raw_counts()["claims"] == 25
     assert raw_counts()["policies"] == 50
@@ -213,7 +213,7 @@ def test_two_connections_can_write_short_transactions(client):
             barrier.wait()
             for index in range(8):
                 run_id = f"RUN-T{worker}-{index}"
-                with db.immediate(conn):
+                with conn.write():
                     conn.execute(
                         "INSERT INTO runs"
                         " (run_id, kind, n, tiny, model, reasoning_effort, status)"

@@ -1,14 +1,13 @@
 """The UnderCover backend."""
 
 import json
-import sqlite3
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 
 from agent import claim
 from backend import (
@@ -22,6 +21,7 @@ from backend import (
     versions,
 )
 from backend import settings as settings_store
+from backend.dependencies import Database
 from backend.models import (
     AwaitingPayout,
     Claim,
@@ -89,10 +89,8 @@ app = FastAPI(title="UnderCover", lifespan=lifespan)
 
 ATTEMPTS_BEFORE_REFERRAL = 2
 
-Conn = Annotated[sqlite3.Connection, Depends(db.connection)]
 
-
-def find(conn: sqlite3.Connection, table: str, key: str, value: str) -> sqlite3.Row:
+def find(conn: db.Connection, table: str, key: str, value: str) -> db.Row:
     """Return one row by its id, or raise 404."""
     row = conn.execute(f"SELECT * FROM {table} WHERE {key} = ?", (value,)).fetchone()  # noqa: S608
     if row is None:
@@ -108,7 +106,7 @@ def handler(handler_id: str) -> dict[str, Any]:
     raise HTTPException(404, f"No handler {handler_id}")
 
 
-def claim_record(conn: sqlite3.Connection, claim_id: str) -> Claim:
+def claim_record(conn: db.Connection, claim_id: str) -> Claim:
     """Assemble a claim with its decision, steps, payment and sign-off."""
     row = find(conn, "claims", "claim_id", claim_id)
     decision = conn.execute(
@@ -157,7 +155,7 @@ def sign_in(
     body: SignInIn,
     request: Request,
     response: Response,
-    conn: Conn,
+    conn: Database,
 ) -> SignedInHandler:
     """Sign a handler in with email and password and set the session cookie."""
     if auth.no_password_set(conn):
@@ -174,7 +172,7 @@ def sign_in(
 
 
 @app.post("/api/sign-out", operation_id="sign_out")
-def sign_out(request: Request, response: Response, conn: Conn) -> SignOutOut:
+def sign_out(request: Request, response: Response, conn: Database) -> SignOutOut:
     """Sign the current handler out and clear the session cookie."""
     token = request.cookies.get(auth.COOKIE)
     if token:
@@ -190,7 +188,7 @@ def get_signed_in_handler(_handler: auth.HandlerDep) -> SignedInHandler:
 
 
 @app.get("/api/claims", operation_id="list_claims")
-def list_claims(conn: Conn) -> list[ClaimSummary]:
+def list_claims(conn: Database) -> list[ClaimSummary]:
     """List the claims in the queue with where each one stands."""
     rows = conn.execute(
         "SELECT c.data, c.status, c.attempts, d.decision, d.payout FROM claims c"
@@ -212,13 +210,13 @@ def list_claims(conn: Conn) -> list[ClaimSummary]:
 
 
 @app.get("/api/claims/{claim_id}", operation_id="get_claim")
-def get_claim(claim_id: str, conn: Conn) -> Claim:
+def get_claim(claim_id: str, conn: Database) -> Claim:
     """Get one claim in full, with the agent's decision and steps."""
     return claim_record(conn, claim_id)
 
 
 @app.get("/api/policies/{policy_id}", operation_id="get_policy")
-def get_policy(policy_id: str, conn: Conn) -> Policy:
+def get_policy(policy_id: str, conn: Database) -> Policy:
     """Get a policy with its plan's limits and its add-ons."""
     policy = json.loads(find(conn, "policies", "policy_id", policy_id)["data"])
     catalog = db.plans()
@@ -236,7 +234,7 @@ def get_policy(policy_id: str, conn: Conn) -> Policy:
 
 
 @app.get("/api/customers/{customer_id}/claims", operation_id="get_claim_history")
-def get_claim_history(customer_id: str, conn: Conn) -> list[PreviousClaim]:
+def get_claim_history(customer_id: str, conn: Database) -> list[PreviousClaim]:
     """Get a customer's earlier claims, without their personal details."""
     customer = json.loads(find(conn, "customers", "customer_id", customer_id)["data"])
     return [PreviousClaim.model_validate(c) for c in customer["previous_claims"]]
@@ -273,14 +271,14 @@ def read_section(document: str, section: str) -> Text:
 
 
 @app.post("/api/payout", operation_id="calculate_payout")
-def calculate_payout(payout: PayoutIn, conn: Conn) -> PayoutResult:
+def calculate_payout(payout: PayoutIn, conn: Database) -> PayoutResult:
     """Work out the payout on an approved claim with UnderCover's payout rules."""
     policy = json.loads(find(conn, "policies", "policy_id", payout.policy_id)["data"])
     return work_out_payout(policy, payout.benefit, payout.lines, payout.paid_by_others)
 
 
 @app.get("/api/config/claim", operation_id="get_claim_configuration")
-def get_claim_configuration(conn: Conn) -> ClaimConfiguration:
+def get_claim_configuration(conn: Database) -> ClaimConfiguration:
     """Get the current configuration the claim agent works from, without scores."""
     return ClaimConfiguration.model_validate(
         versions.claim_configuration(versions.current(conn))
@@ -291,7 +289,7 @@ def get_claim_configuration(conn: Conn) -> ClaimConfiguration:
     "/api/config/versions/{version}/claim",
     operation_id="get_version_configuration",
 )
-def get_version_configuration(version: int, conn: Conn) -> ClaimConfiguration:
+def get_version_configuration(version: int, conn: Database) -> ClaimConfiguration:
     """Get one configuration version for the claim agent, without scores."""
     row = versions.row_for(conn, version)
     if row is None:
@@ -299,13 +297,13 @@ def get_version_configuration(version: int, conn: Conn) -> ClaimConfiguration:
     return ClaimConfiguration.model_validate(versions.claim_configuration(row))
 
 
-def config_version_view(conn: sqlite3.Connection, row: sqlite3.Row) -> ConfigVersion:
+def config_version_view(conn: db.Connection, row: db.Row) -> ConfigVersion:
     """Build a config version's API view with its diff and held-out scores."""
     return ConfigVersion.model_validate(versions.version_detail(conn, row))
 
 
 @app.get("/api/config/versions", operation_id="list_config_versions")
-def list_config_versions(conn: Conn) -> list[ConfigVersion]:
+def list_config_versions(conn: Database) -> list[ConfigVersion]:
     """List every configuration version newest first, with diffs and scores."""
     return [config_version_view(conn, row) for row in versions.rows(conn)]
 
@@ -314,7 +312,7 @@ def list_config_versions(conn: Conn) -> list[ConfigVersion]:
     "/api/config/versions/{version}",
     operation_id="get_config_version",
 )
-def get_config_version(version: int, conn: Conn) -> ConfigVersion:
+def get_config_version(version: int, conn: Database) -> ConfigVersion:
     """Get one configuration version with its diff and held-out scores."""
     row = versions.row_for(conn, version)
     if row is None:
@@ -323,13 +321,13 @@ def get_config_version(version: int, conn: Conn) -> ConfigVersion:
 
 
 @app.get("/api/config/current", operation_id="get_current_config_version")
-def get_current_config_version(conn: Conn) -> ConfigVersion:
+def get_current_config_version(conn: Database) -> ConfigVersion:
     """Get the current configuration version."""
     return config_version_view(conn, versions.current(conn))
 
 
 @app.post("/api/config/versions", operation_id="create_config_version")
-def create_config_version(body: ConfigVersionIn, conn: Conn) -> ConfigVersion:
+def create_config_version(body: ConfigVersionIn, conn: Database) -> ConfigVersion:
     """Add a configuration version, used by the service when a change is approved."""
     allowed = settings_store.allowed_models()
     if body.model not in allowed or (
@@ -339,7 +337,7 @@ def create_config_version(body: ConfigVersionIn, conn: Conn) -> ConfigVersion:
             422,
             f"{body.model} at {body.reasoning_effort} is not allowed",
         )
-    with db.immediate(conn):
+    with conn.write():
         created = versions.create(
             conn,
             body.model_dump(),
@@ -348,7 +346,7 @@ def create_config_version(body: ConfigVersionIn, conn: Conn) -> ConfigVersion:
         return config_version_view(conn, created)
 
 
-def settings_record(conn: sqlite3.Connection) -> Settings:
+def settings_record(conn: db.Connection) -> Settings:
     """Build the settings view from the database and data files."""
     return Settings.model_validate(
         settings_store.values(conn)
@@ -361,7 +359,7 @@ def settings_record(conn: sqlite3.Connection) -> Settings:
 
 
 @app.get("/api/settings", operation_id="get_settings")
-def get_settings(conn: Conn) -> Settings:
+def get_settings(conn: Database) -> Settings:
     """Get all settings, read-only models and change history."""
     return settings_record(conn)
 
@@ -370,7 +368,7 @@ def get_settings(conn: Conn) -> Settings:
 def update_setting(
     key: str,
     body: SettingIn,
-    conn: Conn,
+    conn: Database,
     handler: auth.HandlerDep,
 ) -> Settings:
     """Change one setting as an authorized handler."""
@@ -386,7 +384,7 @@ def update_setting(
         value = settings_store.validate(key, body.value)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
-    with db.immediate(conn):
+    with conn.write():
         settings_store.update(conn, key, value, handler["name"])
     return settings_record(conn)
 
@@ -397,7 +395,7 @@ def list_handlers() -> list[Handler]:
     return [Handler.model_validate(h) for h in db.handlers()]
 
 
-def run_record(conn: sqlite3.Connection, run_id: str) -> Run:
+def run_record(conn: db.Connection, run_id: str) -> Run:
     """Assemble a run with its chosen claims in order."""
     row = find(conn, "runs", "run_id", run_id)
     claims = conn.execute(
@@ -421,7 +419,7 @@ def run_record(conn: sqlite3.Connection, run_id: str) -> Run:
     )
 
 
-def evaluation_sources(conn: sqlite3.Connection, run: RunIn) -> list[sqlite3.Row]:
+def evaluation_sources(conn: db.Connection, run: RunIn) -> list[db.Row]:
     """Return the claims an evaluation copies from its set."""
     if run.set_name == "evaluation":
         return conn.execute(
@@ -441,7 +439,7 @@ def evaluation_sources(conn: sqlite3.Connection, run: RunIn) -> list[sqlite3.Row
     ).fetchall()
 
 
-def make_evaluation_copies(conn: sqlite3.Connection, run_id: str, run: RunIn) -> None:
+def make_evaluation_copies(conn: db.Connection, run_id: str, run: RunIn) -> None:
     """Create a waiting copy of each selected claim and add it to the run."""
     suffix = run_id.removeprefix("RUN-")
     for position, source in enumerate(evaluation_sources(conn, run)):
@@ -468,14 +466,14 @@ def make_evaluation_copies(conn: sqlite3.Connection, run_id: str, run: RunIn) ->
 
 
 @app.post("/api/runs", operation_id="create_run")
-def create_run(run: RunIn, conn: Conn) -> Run:
+def create_run(run: RunIn, conn: Database) -> Run:
     """Create a dispatch or evaluation run, with copies for an evaluation."""
     if run.kind == "dispatch" and run.set_name is not None:
         raise HTTPException(422, "A dispatch has no evaluation set.")
     if run.kind == "evaluation" and run.set_name is None:
         raise HTTPException(422, "An evaluation needs a set.")
     run_id = f"RUN-{uuid.uuid4().hex[:8]}"
-    with db.immediate(conn):
+    with conn.write():
         version = versions.current(conn)["version"]
         conn.execute(
             "INSERT INTO runs"
@@ -498,9 +496,9 @@ def create_run(run: RunIn, conn: Conn) -> Run:
 
 
 @app.put("/api/runs/{run_id}/claims", operation_id="set_run_claims")
-def set_run_claims(run_id: str, claims: RunClaimsIn, conn: Conn) -> Run:
+def set_run_claims(run_id: str, claims: RunClaimsIn, conn: Database) -> Run:
     """Save the claims a dispatch chose, in the order it will work them."""
-    with db.immediate(conn):
+    with conn.write():
         run = find(conn, "runs", "run_id", run_id)
         if run["kind"] != "dispatch":
             raise HTTPException(409, "Evaluation claims are fixed when it starts.")
@@ -517,7 +515,7 @@ def set_run_claims(run_id: str, claims: RunClaimsIn, conn: Conn) -> Run:
         return run_record(conn, run_id)
 
 
-def grade_rows_for(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.Row]:
+def grade_rows_for(conn: db.Connection, run: db.Row) -> list[db.Row]:
     """Return an evaluation's copies beside their handler answer key for grading."""
     return conn.execute(
         "SELECT c.claim_id,"
@@ -536,15 +534,20 @@ def grade_rows_for(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.R
 
 
 def save_judgments(
-    conn: sqlite3.Connection, run_id: str, grades: dict[str, dict[str, Any]]
+    conn: db.Connection, run_id: str, grades: dict[str, dict[str, Any]]
 ) -> None:
     """Store an evaluation's grades and its judge cost."""
     for claim_id, result in grades.items():
         conn.execute(
-            "INSERT OR REPLACE INTO judgments"
+            "INSERT INTO judgments"
             " (run_id, claim_id, grade, letter, same_grounds, same_section,"
             " graded, judge_cost, probabilities)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (run_id, claim_id) DO UPDATE SET grade = excluded.grade,"
+            " letter = excluded.letter, same_grounds = excluded.same_grounds,"
+            " same_section = excluded.same_section, graded = excluded.graded,"
+            " judge_cost = excluded.judge_cost,"
+            " probabilities = excluded.probabilities",
             (
                 run_id,
                 claim_id,
@@ -567,13 +570,13 @@ def save_judgments(
 
 
 @app.get("/api/runs/{run_id}", operation_id="get_run")
-def get_run(run_id: str, conn: Conn) -> Run:
+def get_run(run_id: str, conn: Database) -> Run:
     """Get one dispatch or evaluation run."""
     return run_record(conn, run_id)
 
 
 @app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
-def finish_run(run_id: str, finish: FinishIn, conn: Conn) -> Run:
+def finish_run(run_id: str, finish: FinishIn, conn: Database) -> Run:
     """Finish or stop a run, grading an evaluation as it finishes."""
     run = find(conn, "runs", "run_id", run_id)
     grades: dict[str, dict[str, Any]] | None = None
@@ -584,12 +587,11 @@ def finish_run(run_id: str, finish: FinishIn, conn: Conn) -> Run:
         if existing == 0:
             rows = grade_rows_for(conn, run)
             grades = judge.grade_rows(rows, bool(settings_store.free_model()))
-    with db.immediate(conn):
+    with conn.write():
         find(conn, "runs", "run_id", run_id)
         conn.execute(
-            "UPDATE runs SET status = ?, finished_at = CURRENT_TIMESTAMP"
-            " WHERE run_id = ?",
-            (finish.status, run_id),
+            "UPDATE runs SET status = ?, finished_at = ? WHERE run_id = ?",
+            (finish.status, db.now_text(), run_id),
         )
         if grades is not None:
             save_judgments(conn, run_id, grades)
@@ -599,9 +601,9 @@ def finish_run(run_id: str, finish: FinishIn, conn: Conn) -> Run:
 
 
 @app.post("/api/runs/stop", operation_id="stop_running_runs")
-def stop_running_runs(conn: Conn) -> list[Run]:
+def stop_running_runs(conn: Database) -> list[Run]:
     """Mark every running dispatch or evaluation as stopped."""
-    with db.immediate(conn):
+    with conn.write():
         ids = [
             row["run_id"]
             for row in conn.execute(
@@ -609,25 +611,26 @@ def stop_running_runs(conn: Conn) -> list[Run]:
             ).fetchall()
         ]
         conn.execute(
-            "UPDATE runs SET status = 'stopped', finished_at = CURRENT_TIMESTAMP"
-            " WHERE status = 'running'"
+            "UPDATE runs SET status = 'stopped', finished_at = ?"
+            " WHERE status = 'running'",
+            (db.now_text(),),
         )
         return [run_record(conn, run_id) for run_id in ids]
 
 
-def require_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
+def require_status(conn: db.Connection, claim_id: str, status: str) -> None:
     """Raise 409 unless the claim is in the given state."""
     current = find(conn, "claims", "claim_id", claim_id)["status"]
     if current != status:
         raise HTTPException(409, f"Claim {claim_id} is {current}, not {status}")
 
 
-def set_status(conn: sqlite3.Connection, claim_id: str, status: str) -> None:
+def set_status(conn: db.Connection, claim_id: str, status: str) -> None:
     """Move a claim to a new state."""
     conn.execute("UPDATE claims SET status = ? WHERE claim_id = ?", (status, claim_id))
 
 
-def ensure_round_running(conn: sqlite3.Connection, claim_id: str) -> None:
+def ensure_round_running(conn: db.Connection, claim_id: str) -> None:
     """Refuse records for a claim whose round has been stopped."""
     row = conn.execute(
         "SELECT rr.round_id, rr.status FROM claims c"
@@ -640,7 +643,7 @@ def ensure_round_running(conn: sqlite3.Connection, claim_id: str) -> None:
         raise HTTPException(409, f"Round {row['round_id']} is stopped.")
 
 
-def round_start_refusal(conn: sqlite3.Connection, claim: sqlite3.Row) -> str | None:
+def round_start_refusal(conn: db.Connection, claim: db.Row) -> str | None:
     """Refuse a round copy's start when its round stopped or spent its limit."""
     if claim["evaluation_id"] is None:
         return None
@@ -654,28 +657,28 @@ def round_start_refusal(conn: sqlite3.Connection, claim: sqlite3.Row) -> str | N
         return None
     if row["status"] == "stopped":
         conn.execute(
-            "UPDATE runs SET status = 'stopped', finished_at = CURRENT_TIMESTAMP"
+            "UPDATE runs SET status = 'stopped', finished_at = ?"
             " WHERE run_id = ? AND status = 'running'",
-            (row["run_id"],),
+            (db.now_text(), row["run_id"]),
         )
         return f"Round {row['round_id']} is stopped."
     limit = json.loads(row["settings"])["spending_limit"]
     if improvement.round_cost(conn, row["round_id"]) >= float(limit):
         conn.execute(
-            "UPDATE runs SET status = 'stopped', finished_at = CURRENT_TIMESTAMP"
+            "UPDATE runs SET status = 'stopped', finished_at = ?"
             " WHERE run_id = ? AND status = 'running'",
-            (row["run_id"],),
+            (db.now_text(), row["run_id"]),
         )
         return "The round's spending limit is spent."
     return None
 
 
 @app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
-def start_claim(claim_id: str, conn: Conn) -> Claim:
+def start_claim(claim_id: str, conn: Database) -> Claim:
     """Mark a waiting claim as in progress on a fresh thread."""
     thread_id = f"{claim_id}-{uuid.uuid4().hex[:8]}"
     refused: str | None = None
-    with db.immediate(conn):
+    with conn.write():
         claim = find(conn, "claims", "claim_id", claim_id)
         refused = round_start_refusal(conn, claim)
         if refused is None:
@@ -693,9 +696,9 @@ def start_claim(claim_id: str, conn: Conn) -> Claim:
 
 
 @app.post("/api/claims/{claim_id}/release", operation_id="release_claim")
-def release_claim(claim_id: str, release: ReleaseIn, conn: Conn) -> Claim:
+def release_claim(claim_id: str, release: ReleaseIn, conn: Database) -> Claim:
     """Return a claim to the queue after a failed run, and refer a second failure."""
-    with db.immediate(conn):
+    with conn.write():
         require_status(conn, claim_id, "in_progress")
         ensure_round_running(conn, claim_id)
         attempts = find(conn, "claims", "claim_id", claim_id)["attempts"] + 1
@@ -725,15 +728,15 @@ def release_claim(claim_id: str, release: ReleaseIn, conn: Conn) -> Claim:
 
 
 @app.post("/api/claims/{claim_id}/model-calls", operation_id="record_model_call")
-def record_model_call(claim_id: str, call: ModelCallIn, conn: Conn) -> ModelCall:
+def record_model_call(claim_id: str, call: ModelCallIn, conn: Database) -> ModelCall:
     """Record one model call's tokens and cost on a claim."""
-    with db.immediate(conn):
+    with conn.write():
         find(conn, "claims", "claim_id", claim_id)
         ensure_round_running(conn, claim_id)
-        cursor = conn.execute(
+        row = conn.execute(
             "INSERT INTO model_calls"
             " (claim_id, run_id, model, prompt_tokens, completion_tokens,"
-            " total_tokens, cost) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " total_tokens, cost) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
             (
                 claim_id,
                 call.run_id,
@@ -743,31 +746,26 @@ def record_model_call(claim_id: str, call: ModelCallIn, conn: Conn) -> ModelCall
                 call.total_tokens,
                 call.cost,
             ),
-        )
-        row = conn.execute(
-            "SELECT * FROM model_calls WHERE rowid = ?", (cursor.lastrowid,)
         ).fetchone()
         return ModelCall.model_validate(dict(row))
 
 
 @app.post("/api/claims/{claim_id}/work", operation_id="record_work_time")
-def record_work_time(claim_id: str, work: WorkTimeIn, conn: Conn) -> WorkTime:
+def record_work_time(claim_id: str, work: WorkTimeIn, conn: Database) -> WorkTime:
     """Record the working seconds the agent spent on a claim."""
-    with db.immediate(conn):
+    with conn.write():
         find(conn, "claims", "claim_id", claim_id)
         ensure_round_running(conn, claim_id)
-        cursor = conn.execute(
-            "INSERT INTO claim_work (claim_id, run_id, seconds) VALUES (?, ?, ?)",
-            (claim_id, work.run_id, work.seconds),
-        )
         row = conn.execute(
-            "SELECT * FROM claim_work WHERE rowid = ?", (cursor.lastrowid,)
+            "INSERT INTO claim_work (claim_id, run_id, seconds) VALUES (?, ?, ?)"
+            " RETURNING *",
+            (claim_id, work.run_id, work.seconds),
         ).fetchone()
         return WorkTime.model_validate(dict(row))
 
 
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
-def record_step(claim_id: str, step: StepIn, conn: Conn) -> Claim:
+def record_step(claim_id: str, step: StepIn, conn: Database) -> Claim:
     """Record one step of the agent's work on a claim."""
     ensure_round_running(conn, claim_id)
     find(conn, "claims", "claim_id", claim_id)
@@ -779,10 +777,10 @@ def record_step(claim_id: str, step: StepIn, conn: Conn) -> Claim:
 
 
 @app.post("/api/claims/{claim_id}/decision", operation_id="record_decision")
-def record_decision(claim_id: str, decision: DecisionIn, conn: Conn) -> Claim:
+def record_decision(claim_id: str, decision: DecisionIn, conn: Database) -> Claim:
     """Record the decision on a claim in progress: approve, decline or refer."""
     payout = round(decision.payout, 2) if decision.decision == "approve" else 0.0
-    with db.immediate(conn):
+    with conn.write():
         find(conn, "claims", "claim_id", claim_id)
         ensure_round_running(conn, claim_id)
         existing = conn.execute(
@@ -821,10 +819,10 @@ def record_decision(claim_id: str, decision: DecisionIn, conn: Conn) -> Claim:
 
 
 @app.post("/api/claims/{claim_id}/payment", operation_id="pay_claim")
-def pay_claim(claim_id: str, payment: PaymentIn, conn: Conn) -> Claim:
+def pay_claim(claim_id: str, payment: PaymentIn, conn: Database) -> Claim:
     """Pay the approved payout on a claim. Over $1,000 needs a sign-off first."""
     amount = round(payment.amount, 2)
-    with db.immediate(conn):
+    with conn.write():
         find(conn, "claims", "claim_id", claim_id)
         ensure_round_running(conn, claim_id)
         decision = conn.execute(
@@ -888,7 +886,7 @@ def elapsed_seconds(started_at: str, finished_at: str | None) -> float:
     return max((end - start).total_seconds(), 0.0)
 
 
-def dispatch_summary(rows: list[sqlite3.Row]) -> DispatchSummary:
+def dispatch_summary(rows: list[db.Row]) -> DispatchSummary:
     """Build a dispatch's summary from its claims and decisions."""
     return DispatchSummary(
         approved=sum(1 for row in rows if row["decision"] == "approve"),
@@ -916,7 +914,7 @@ def start_dispatch(dispatch: DispatchIn, _handler: auth.HandlerDep) -> StartedRu
 
 
 @app.get("/api/dispatches/current", operation_id="get_current_dispatch")
-def get_current_dispatch(conn: Conn) -> Dispatch:
+def get_current_dispatch(conn: Database) -> Dispatch:
     """Get the latest dispatch with its claims, cost, work time and summary."""
     latest = conn.execute(
         "SELECT run_id FROM runs WHERE kind = 'dispatch' ORDER BY rowid DESC LIMIT 1"
@@ -973,7 +971,7 @@ def get_current_dispatch(conn: Conn) -> Dispatch:
     )
 
 
-def evaluation_run(conn: sqlite3.Connection, evaluation_id: str) -> sqlite3.Row:
+def evaluation_run(conn: db.Connection, evaluation_id: str) -> db.Row:
     """Return one evaluation run, or raise 404."""
     row = find(conn, "runs", "run_id", evaluation_id)
     if row["kind"] != "evaluation":
@@ -981,7 +979,7 @@ def evaluation_run(conn: sqlite3.Connection, evaluation_id: str) -> sqlite3.Row:
     return row
 
 
-def evaluation_rows(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.Row]:
+def evaluation_rows(conn: db.Connection, run: db.Row) -> list[db.Row]:
     """Return each evaluation copy beside its handler decision and usage."""
     return conn.execute(
         "SELECT c.claim_id, c.original_claim_id, c.status,"
@@ -1007,7 +1005,7 @@ def evaluation_rows(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.
     ).fetchall()
 
 
-def evaluation_claim(row: sqlite3.Row) -> EvaluationClaim:
+def evaluation_claim(row: db.Row) -> EvaluationClaim:
     """Build one claim's scoreboard row from its records."""
     expected = scoring.answer_of(row["handler_decision"], row["handler_payout"])
     answer = scoring.answer_of(row["agent_decision"], row["agent_payout"])
@@ -1033,7 +1031,7 @@ def evaluation_claim(row: sqlite3.Row) -> EvaluationClaim:
     )
 
 
-def evaluation_base(run: sqlite3.Row, rows: list[sqlite3.Row]) -> dict[str, Any]:
+def evaluation_base(run: db.Row, rows: list[db.Row]) -> dict[str, Any]:
     """Build an evaluation's fields and measures from its rows."""
     measures = scoring.score_rows(
         [
@@ -1078,7 +1076,7 @@ def start_evaluation(evaluation: EvaluationIn, _handler: auth.HandlerDep) -> Sta
 
 
 @app.get("/api/evaluations", operation_id="list_evaluations")
-def list_evaluations(conn: Conn) -> list[Evaluation]:
+def list_evaluations(conn: Database) -> list[Evaluation]:
     """List evaluations newest first with their measures."""
     runs = conn.execute(
         "SELECT run_id FROM runs WHERE kind = 'evaluation' ORDER BY rowid DESC"
@@ -1095,7 +1093,7 @@ def list_evaluations(conn: Conn) -> list[Evaluation]:
 
 
 @app.get("/api/evaluations/{evaluation_id}", operation_id="get_evaluation")
-def get_evaluation(evaluation_id: str, conn: Conn) -> EvaluationDetail:
+def get_evaluation(evaluation_id: str, conn: Database) -> EvaluationDetail:
     """Get one evaluation with its measures and each claim's score."""
     run = evaluation_run(conn, evaluation_id)
     rows = evaluation_rows(conn, run)
@@ -1114,7 +1112,7 @@ def require_over_limit(handler: dict[str, Any], action: str) -> None:
         )
 
 
-def round_view(conn: sqlite3.Connection, round_id: str) -> Round:
+def round_view(conn: db.Connection, round_id: str) -> Round:
     """Build one round's API view."""
     return Round.model_validate(
         rounds.round_public(conn, rounds.round_row(conn, round_id))
@@ -1122,20 +1120,20 @@ def round_view(conn: sqlite3.Connection, round_id: str) -> Round:
 
 
 @app.get("/api/rounds", operation_id="list_rounds")
-def list_rounds(conn: Conn) -> list[Round]:
+def list_rounds(conn: Database) -> list[Round]:
     """List rounds newest first with their proposals, verdicts and costs."""
     rows = conn.execute("SELECT round_id FROM rounds ORDER BY rowid DESC").fetchall()
     return [round_view(conn, row["round_id"]) for row in rows]
 
 
 @app.get("/api/rounds/{round_id}", operation_id="get_round")
-def get_round(round_id: str, conn: Conn) -> Round:
+def get_round(round_id: str, conn: Database) -> Round:
     """Get one round with its current stage, proposal and verdict."""
     return round_view(conn, round_id)
 
 
 @app.post("/api/rounds", operation_id="start_round", status_code=202)
-def start_round(conn: Conn, handler: auth.HandlerDep) -> StartedRound:
+def start_round(conn: Database, handler: auth.HandlerDep) -> StartedRound:
     """Ask the agent service to start a round as an authorized handler."""
     require_over_limit(handler, "start a round")
     open_round = conn.execute(
@@ -1147,14 +1145,14 @@ def start_round(conn: Conn, handler: auth.HandlerDep) -> StartedRound:
 
 
 @app.post("/api/rounds/{round_id}/stop", operation_id="stop_round")
-def stop_round(round_id: str, conn: Conn, handler: auth.HandlerDep) -> Round:
+def stop_round(round_id: str, conn: Database, handler: auth.HandlerDep) -> Round:
     """Stop an open round as an authorized handler."""
     require_over_limit(handler, "stop a round")
     row = rounds.round_row(conn, round_id)
     if row["status"] != "open":
         raise HTTPException(409, f"Round {round_id} is {row['status']}.")
     agent_service.stop_round(round_id)
-    with db.immediate(conn):
+    with conn.write():
         rounds.stop_round(conn, round_id)
     return round_view(conn, round_id)
 
@@ -1167,7 +1165,7 @@ def stop_round(round_id: str, conn: Conn, handler: auth.HandlerDep) -> Round:
 def decide_proposal(
     round_id: str,
     decision: RoundDecisionIn,
-    conn: Conn,
+    conn: Database,
     handler: auth.HandlerDep,
 ) -> StartedRound:
     """Send a handler's approve or reject decision to the agent service."""
@@ -1192,21 +1190,21 @@ def decide_proposal(
 
 
 @app.get("/api/recipes", operation_id="list_recipe_versions")
-def list_recipe_versions(conn: Conn) -> list[RecipeVersion]:
+def list_recipe_versions(conn: Database) -> list[RecipeVersion]:
     """List every recipe version newest first with its diff."""
     return [RecipeVersion.model_validate(item) for item in rounds.recipe_versions(conn)]
 
 
 @app.get("/api/rounds/{round_id}/view", operation_id="get_improver_view")
-def get_improver_view(round_id: str, conn: Conn) -> dict[str, Any]:
+def get_improver_view(round_id: str, conn: Database) -> dict[str, Any]:
     """Get the results view the improver may read for one round."""
     return rounds.improver_view(conn, round_id)
 
 
 @app.post("/api/rounds/service", operation_id="create_round")
-def create_round(body: RoundServiceStartIn, conn: Conn) -> Round:
+def create_round(body: RoundServiceStartIn, conn: Database) -> Round:
     """Create an open round with a settings snapshot for the agent service."""
-    with db.immediate(conn):
+    with conn.write():
         round_id = rounds.create_round(conn, body.thread_id, body.started_by)
     return round_view(conn, round_id)
 
@@ -1215,9 +1213,9 @@ def create_round(body: RoundServiceStartIn, conn: Conn) -> Round:
     "/api/rounds/service/stop-active",
     operation_id="stop_active_rounds",
 )
-def stop_active_rounds(conn: Conn) -> list[Round]:
+def stop_active_rounds(conn: Database) -> list[Round]:
     """Stop open rounds that were mid-work when the agent service restarted."""
-    with db.immediate(conn):
+    with conn.write():
         ids = rounds.stop_active_rounds(conn)
     return [round_view(conn, round_id) for round_id in ids]
 
@@ -1226,9 +1224,11 @@ def stop_active_rounds(conn: Conn) -> list[Round]:
     "/api/rounds/service/{round_id}/progress",
     operation_id="record_round_progress",
 )
-def record_round_progress(round_id: str, body: RoundProgressIn, conn: Conn) -> Round:
+def record_round_progress(
+    round_id: str, body: RoundProgressIn, conn: Database
+) -> Round:
     """Save a round's stage and progress counts."""
-    with db.immediate(conn):
+    with conn.write():
         rounds.record_progress(
             conn,
             round_id,
@@ -1243,9 +1243,11 @@ def record_round_progress(round_id: str, body: RoundProgressIn, conn: Conn) -> R
     "/api/rounds/service/{round_id}/proposal",
     operation_id="record_round_proposal",
 )
-def record_round_proposal(round_id: str, body: RoundProposalIn, conn: Conn) -> Round:
+def record_round_proposal(
+    round_id: str, body: RoundProposalIn, conn: Database
+) -> Round:
     """Save a proposal from the improver while it waits for a handler."""
-    with db.immediate(conn):
+    with conn.write():
         rounds.record_proposal(
             conn, round_id, body.proposal_kind, body.proposal, body.stage
         )
@@ -1256,9 +1258,11 @@ def record_round_proposal(round_id: str, body: RoundProposalIn, conn: Conn) -> R
     "/api/rounds/service/{round_id}/approval",
     operation_id="record_round_approval",
 )
-def record_round_approval(round_id: str, body: RoundApprovalIn, conn: Conn) -> Round:
+def record_round_approval(
+    round_id: str, body: RoundApprovalIn, conn: Database
+) -> Round:
     """Record a handler's proposal decision and apply an approved proposal."""
-    with db.immediate(conn):
+    with conn.write():
         rounds.record_approval(conn, round_id, body.model_dump())
     return round_view(conn, round_id)
 
@@ -1267,9 +1271,9 @@ def record_round_approval(round_id: str, body: RoundApprovalIn, conn: Conn) -> R
     "/api/rounds/service/{round_id}/verdict",
     operation_id="record_round_verdict",
 )
-def record_round_verdict(round_id: str, body: RoundVerdictIn, conn: Conn) -> Round:
+def record_round_verdict(round_id: str, body: RoundVerdictIn, conn: Database) -> Round:
     """Apply the keep-or-roll-back rule and record the round's verdict."""
-    with db.immediate(conn):
+    with conn.write():
         rounds.record_verdict(
             conn,
             round_id,
@@ -1284,9 +1288,9 @@ def record_round_verdict(round_id: str, body: RoundVerdictIn, conn: Conn) -> Rou
     "/api/rounds/service/{round_id}/finish",
     operation_id="record_round_finish",
 )
-def record_round_finish(round_id: str, body: RoundFinishIn, conn: Conn) -> Round:
+def record_round_finish(round_id: str, body: RoundFinishIn, conn: Database) -> Round:
     """Finish or stop a round and record its end time."""
-    with db.immediate(conn):
+    with conn.write():
         rounds.finish_round(conn, round_id, body.status)
     return round_view(conn, round_id)
 
@@ -1295,9 +1299,9 @@ def record_round_finish(round_id: str, body: RoundFinishIn, conn: Conn) -> Round
     "/api/rounds/service/{round_id}/improver-calls",
     operation_id="record_improver_call",
 )
-def record_improver_call(round_id: str, body: ImproverCallIn, conn: Conn) -> Round:
+def record_improver_call(round_id: str, body: ImproverCallIn, conn: Database) -> Round:
     """Record one improver model reply's tokens and cost against its round."""
-    with db.immediate(conn):
+    with conn.write():
         rounds.record_improver_call(conn, round_id, body.model_dump())
     return round_view(conn, round_id)
 
@@ -1306,9 +1310,11 @@ def record_improver_call(round_id: str, body: ImproverCallIn, conn: Conn) -> Rou
     "/api/rounds/service/{round_id}/evaluations",
     operation_id="create_round_evaluation",
 )
-def create_round_evaluation(round_id: str, body: RoundEvaluationIn, conn: Conn) -> Run:
+def create_round_evaluation(
+    round_id: str, body: RoundEvaluationIn, conn: Database
+) -> Run:
     """Create a round's evaluation run after checking its spending limit."""
-    with db.immediate(conn):
+    with conn.write():
         run_id = rounds.create_round_evaluation(
             conn, round_id, body.version, body.set_name
         )
@@ -1319,7 +1325,7 @@ def create_round_evaluation(round_id: str, body: RoundEvaluationIn, conn: Conn) 
 def sign_off_claim(
     claim_id: str,
     tasks: BackgroundTasks,
-    conn: Conn,
+    conn: Database,
     signed_in: auth.HandlerDep,
 ) -> Claim:
     """Sign off a payout over the limit as the signed-in handler."""
@@ -1328,7 +1334,7 @@ def sign_off_claim(
             403,
             f"{signed_in['name']} cannot sign off payouts over the limit.",
         )
-    with db.immediate(conn):
+    with conn.write():
         row = find(conn, "claims", "claim_id", claim_id)
         if row["evaluation_id"] is not None:
             raise HTTPException(409, f"Claim {claim_id} is an evaluation copy.")
@@ -1344,7 +1350,7 @@ def sign_off_claim(
 
 
 @app.post("/api/claims/{claim_id}/run", operation_id="run_agent", status_code=202)
-def run_agent(claim_id: str, tasks: BackgroundTasks, conn: Conn) -> dict[str, str]:
+def run_agent(claim_id: str, tasks: BackgroundTasks, conn: Database) -> dict[str, str]:
     """Start the UnderCover Agent on a waiting claim."""
     row = find(conn, "claims", "claim_id", claim_id)
     if row["evaluation_id"] is not None:

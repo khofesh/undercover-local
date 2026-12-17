@@ -1,6 +1,5 @@
 import contextvars
 import json
-import sqlite3
 from contextlib import contextmanager
 from typing import Any
 from uuid import uuid4
@@ -62,11 +61,11 @@ def backend(monkeypatch):
     service._round_controls.clear()
 
 
-def connect() -> sqlite3.Connection:
+def connect() -> db.Connection:
     return db.connect()
 
 
-def add_eval_run(conn: sqlite3.Connection, run_id: str, **options: Any) -> None:
+def add_eval_run(conn: db.Connection, run_id: str, **options: Any) -> None:
     version = options.get("version", 1)
     set_name = options.get("set_name", "held_out")
     round_id = options.get("round_id", "RND-base")
@@ -134,7 +133,7 @@ def add_baseline(
 ) -> None:
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             for index in range(evaluation):
                 add_eval_run(
                     conn,
@@ -526,7 +525,7 @@ def test_stopping_mid_improver_starts_no_more_model_calls_and_releases_lock(
         control.stopped.set()
         conn = connect()
         try:
-            with db.immediate(conn):
+            with conn.write():
                 conn.execute(
                     "UPDATE rounds SET status = 'stopped', stage = 'stopped',"
                     " finished_at = CURRENT_TIMESTAMP WHERE round_id = ?",
@@ -666,7 +665,7 @@ def test_approval_is_refused_for_stopped_round_without_recording(client, monkeyp
         round_id = start_round(service_client)
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "UPDATE rounds SET status = 'stopped', stage = 'stopped'"
                 " WHERE round_id = ?",

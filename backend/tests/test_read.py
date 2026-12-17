@@ -1,6 +1,5 @@
 import inspect
 import json
-import sqlite3
 from pathlib import Path
 
 from backend import db, main, seed
@@ -20,7 +19,7 @@ def test_seeds_the_queue(client):
 
 def test_seeds_once(client):
     db.init()
-    conn = sqlite3.connect(db.path())
+    conn = db.connect()
     assert conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 25
     assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 50
 

@@ -1,4 +1,3 @@
-import sqlite3
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +12,7 @@ class AgentStub(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        conn = sqlite3.connect(db.path())
+        conn = db.connect()
         try:
             claim = conn.execute(
                 "SELECT status FROM claims WHERE claim_id = ?", ("CLM-1001",)

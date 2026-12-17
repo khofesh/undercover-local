@@ -1,18 +1,17 @@
 """Round records, recipes, proposal diffs and the improver's allowed view."""
 
 import json
-import sqlite3
 import uuid
 from typing import Any
 
 from fastapi import HTTPException
 
-from backend import improvement, scoring, settings, versions
+from backend import db, improvement, scoring, settings, versions
 
 YES_AT = 0.5
 
 
-def round_row(conn: sqlite3.Connection, round_id: str) -> sqlite3.Row:
+def round_row(conn: db.Connection, round_id: str) -> db.Row:
     """Return one round row, or raise 404."""
     row = conn.execute(
         "SELECT * FROM rounds WHERE round_id = ?", (round_id,)
@@ -22,7 +21,7 @@ def round_row(conn: sqlite3.Connection, round_id: str) -> sqlite3.Row:
     return row
 
 
-def recipe_row(conn: sqlite3.Connection, version: int) -> sqlite3.Row:
+def recipe_row(conn: db.Connection, version: int) -> db.Row:
     """Return one recipe version row, or raise 404."""
     row = conn.execute(
         "SELECT * FROM recipe_versions WHERE version = ?", (version,)
@@ -32,7 +31,7 @@ def recipe_row(conn: sqlite3.Connection, version: int) -> sqlite3.Row:
     return row
 
 
-def current_recipe_row(conn: sqlite3.Connection) -> sqlite3.Row:
+def current_recipe_row(conn: db.Connection) -> db.Row:
     """Return the newest recipe version."""
     row = conn.execute(
         "SELECT * FROM recipe_versions ORDER BY version DESC LIMIT 1"
@@ -42,7 +41,7 @@ def current_recipe_row(conn: sqlite3.Connection) -> sqlite3.Row:
     return row
 
 
-def recipe_public(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+def recipe_public(conn: db.Connection, row: db.Row) -> dict[str, Any]:
     """Build a recipe version's API view with its diff from the one before."""
     previous = conn.execute(
         "SELECT * FROM recipe_versions WHERE version = ?", (row["version"] - 1,)
@@ -64,7 +63,7 @@ def recipe_public(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def recipe_versions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def recipe_versions(conn: db.Connection) -> list[dict[str, Any]]:
     """Return every recipe version newest first."""
     rows = conn.execute(
         "SELECT * FROM recipe_versions ORDER BY version DESC"
@@ -73,7 +72,7 @@ def recipe_versions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def create_recipe_version(
-    conn: sqlite3.Connection, recipe: str, reason: str, approved_by: str
+    conn: db.Connection, recipe: str, reason: str, approved_by: str
 ) -> int:
     """Append a new approved recipe version and return its version number."""
     version = conn.execute(
@@ -88,7 +87,7 @@ def create_recipe_version(
     return int(version)
 
 
-def missing_initial_evaluations(conn: sqlite3.Connection, version: int) -> list[str]:
+def missing_initial_evaluations(conn: db.Connection, version: int) -> list[str]:
     """Return the whole-set first evaluations the version still needs."""
     counts: dict[str, int] = {}
     for set_name, required in (("evaluation", 1), ("held_out", 2)):
@@ -104,7 +103,7 @@ def missing_initial_evaluations(conn: sqlite3.Connection, version: int) -> list[
     return missing
 
 
-def create_round(conn: sqlite3.Connection, thread_id: str, started_by: str) -> str:
+def create_round(conn: db.Connection, thread_id: str, started_by: str) -> str:
     """Create an open round, snapshotting settings and its recipe."""
     round_id = f"RND-{uuid.uuid4().hex[:8]}"
     snapshot = settings.values(conn)
@@ -132,7 +131,7 @@ def create_round(conn: sqlite3.Connection, thread_id: str, started_by: str) -> s
     return round_id
 
 
-def proposal_view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any] | None:
+def proposal_view(conn: db.Connection, row: db.Row) -> dict[str, Any] | None:
     """Turn a stored waiting proposal into its view with a diff from current."""
     if row["proposal"] is None:
         return None
@@ -168,7 +167,7 @@ def proposal_view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any] 
     }
 
 
-def approval_rows(conn: sqlite3.Connection, round_id: str) -> list[dict[str, Any]]:
+def approval_rows(conn: db.Connection, round_id: str) -> list[dict[str, Any]]:
     """Return a round's approvals and rejections in order."""
     rows = conn.execute(
         "SELECT * FROM round_approvals WHERE round_id = ? ORDER BY id",
@@ -187,7 +186,7 @@ def approval_rows(conn: sqlite3.Connection, round_id: str) -> list[dict[str, Any
     ]
 
 
-def round_public(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+def round_public(conn: db.Connection, row: db.Row) -> dict[str, Any]:
     """Build one round's API view with its proposals and scores."""
     current = versions.current(conn)
     recipe = recipe_row(conn, row["recipe_version"])
@@ -232,14 +231,14 @@ def round_public(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def require_open(row: sqlite3.Row) -> None:
+def require_open(row: db.Row) -> None:
     """Raise 409 unless the round is open."""
     if row["status"] != "open":
         raise HTTPException(409, f"Round {row['round_id']} is {row['status']}.")
 
 
 def record_progress(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     round_id: str,
     stage: str,
     first_done: int,
@@ -256,7 +255,7 @@ def record_progress(
 
 
 def record_proposal(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     round_id: str,
     kind: str,
     proposal: dict[str, Any],
@@ -288,7 +287,7 @@ def check_allowed_change(model: str, reasoning_effort: str) -> None:
 
 
 def approve_proposal(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     round_id: str,
     kind: str,
     record: dict[str, Any],
@@ -326,7 +325,7 @@ def approve_proposal(
 
 
 def record_approval(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     round_id: str,
     body: dict[str, Any],
 ) -> int | None:
@@ -370,7 +369,7 @@ def record_approval(
 
 
 def record_verdict(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     round_id: str,
     tried_version: int,
     evaluations_stopped: bool,
@@ -408,7 +407,7 @@ def record_verdict(
 
 
 def record_improver_call(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     round_id: str,
     call: dict[str, Any],
 ) -> None:
@@ -431,7 +430,7 @@ def record_improver_call(
     improvement.refresh_round_cost(conn, round_id)
 
 
-def finish_round(conn: sqlite3.Connection, round_id: str, status: str) -> None:
+def finish_round(conn: db.Connection, round_id: str, status: str) -> None:
     """Mark a round finished or stopped and record its end time."""
     row = round_row(conn, round_id)
     if row["status"] == "stopped":
@@ -439,26 +438,26 @@ def finish_round(conn: sqlite3.Connection, round_id: str, status: str) -> None:
     final = "finished" if status == "finished" else "stopped"
     stage = "finished" if final == "finished" else "stopped"
     conn.execute(
-        "UPDATE rounds SET status = ?, stage = ?, finished_at = CURRENT_TIMESTAMP,"
+        "UPDATE rounds SET status = ?, stage = ?, finished_at = ?,"
         " proposal = NULL WHERE round_id = ?",
-        (final, stage, round_id),
+        (final, stage, db.now_text(), round_id),
     )
     improvement.refresh_round_cost(conn, round_id)
 
 
-def stop_round(conn: sqlite3.Connection, round_id: str) -> None:
+def stop_round(conn: db.Connection, round_id: str) -> None:
     """Stop an open round in the backend."""
     row = round_row(conn, round_id)
     require_open(row)
     conn.execute(
         "UPDATE rounds SET status = 'stopped', stage = 'stopped',"
-        " finished_at = CURRENT_TIMESTAMP, proposal = NULL WHERE round_id = ?",
-        (round_id,),
+        " finished_at = ?, proposal = NULL WHERE round_id = ?",
+        (db.now_text(), round_id),
     )
     improvement.refresh_round_cost(conn, round_id)
 
 
-def stop_active_rounds(conn: sqlite3.Connection) -> list[str]:
+def stop_active_rounds(conn: db.Connection) -> list[str]:
     """Stop rounds that were mid-work, keeping waiting proposals open."""
     rows = conn.execute(
         "SELECT round_id FROM rounds WHERE status = 'open'"
@@ -468,14 +467,14 @@ def stop_active_rounds(conn: sqlite3.Connection) -> list[str]:
     for round_id in ids:
         conn.execute(
             "UPDATE rounds SET status = 'stopped', stage = 'stopped',"
-            " finished_at = CURRENT_TIMESTAMP, proposal = NULL WHERE round_id = ?",
-            (round_id,),
+            " finished_at = ?, proposal = NULL WHERE round_id = ?",
+            (db.now_text(), round_id),
         )
         improvement.refresh_round_cost(conn, round_id)
     return ids
 
 
-def evaluation_sources(conn: sqlite3.Connection, set_name: str) -> list[sqlite3.Row]:
+def evaluation_sources(conn: db.Connection, set_name: str) -> list[db.Row]:
     """Return the whole-set sources an evaluation copies."""
     if set_name == "evaluation":
         return conn.execute(
@@ -492,7 +491,7 @@ def evaluation_sources(conn: sqlite3.Connection, set_name: str) -> list[sqlite3.
 
 
 def create_round_evaluation(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     round_id: str,
     version: int,
     set_name: str,
@@ -551,7 +550,7 @@ def create_round_evaluation(
     return run_id
 
 
-def claim_entry(row: sqlite3.Row) -> dict[str, Any]:
+def claim_entry(row: db.Row) -> dict[str, Any]:
     """Build one evaluation-set claim in the improver's allowed view."""
     handler = {
         "decision": row["handler_decision"],
@@ -594,7 +593,7 @@ def claim_entry(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def evaluation_set_mistakes(
-    conn: sqlite3.Connection, version: int
+    conn: db.Connection, version: int
 ) -> dict[str, list[dict[str, Any]]]:
     """Return the wrong and five least-well-explained right claims, without ids."""
     latest = conn.execute(
@@ -642,7 +641,7 @@ def evaluation_set_mistakes(
     return {"wrong": wrong, "explained_least_well": least}
 
 
-def earlier_rounds(conn: sqlite3.Connection, round_id: str) -> list[dict[str, Any]]:
+def earlier_rounds(conn: db.Connection, round_id: str) -> list[dict[str, Any]]:
     """Return summaries of all rounds before this one."""
     rows = conn.execute(
         "SELECT * FROM rounds WHERE round_id != ? ORDER BY rowid", (round_id,)
@@ -677,7 +676,7 @@ def earlier_rounds(conn: sqlite3.Connection, round_id: str) -> list[dict[str, An
     return summaries
 
 
-def improver_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any]:
+def improver_view(conn: db.Connection, round_id: str) -> dict[str, Any]:
     """Build everything the improver may read; held-out only as scores."""
     row = round_row(conn, round_id)
     snapshot = improvement.round_settings(row)

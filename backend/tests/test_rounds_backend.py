@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from typing import Any
 
 import pytest
@@ -8,22 +7,19 @@ from fastapi import HTTPException
 from backend import agent_service, db, improvement, rounds, seed
 
 
-def connect() -> sqlite3.Connection:
+def connect() -> db.Connection:
     conn = db.connect()
-    conn.row_factory = sqlite3.Row
     return conn
 
 
-def handler_rows(
-    conn: sqlite3.Connection, set_name: str, count: int
-) -> list[sqlite3.Row]:
+def handler_rows(conn: db.Connection, set_name: str, count: int) -> list[db.Row]:
     return conn.execute(
         "SELECT * FROM eval_decisions WHERE set_name = ? ORDER BY claim_id LIMIT ?",
         (set_name, count),
     ).fetchall()
 
 
-def add_eval_run(conn: sqlite3.Connection, run_id: str, **options: Any) -> str:
+def add_eval_run(conn: db.Connection, run_id: str, **options: Any) -> str:
     version: int = options.get("version", 1)
     set_name: str = options.get("set_name", "held_out")
     tiny: int = options.get("tiny", 0)
@@ -169,14 +165,14 @@ def test_missing_initial_evaluations_counts_only_whole_set_round_runs(client):
             "held_out",
             "held_out",
         ]
-        with db.immediate(conn):
+        with conn.write():
             add_eval_run(conn, "RUN-init-eval", set_name="evaluation")
             add_eval_run(conn, "RUN-init-held", set_name="held_out")
             add_eval_run(conn, "RUN-tiny", set_name="held_out", tiny=1)
             add_eval_run(conn, "RUN-other", set_name="held_out", round_id=None)
             add_eval_run(conn, "RUN-stopped", set_name="held_out", status="stopped")
         assert rounds.missing_initial_evaluations(conn, 1) == ["held_out"]
-        with db.immediate(conn):
+        with conn.write():
             add_eval_run(conn, "RUN-init-held2", set_name="held_out")
         assert rounds.missing_initial_evaluations(conn, 1) == []
         created = create_round(client)
@@ -190,7 +186,7 @@ def test_missing_initial_evaluations_counts_only_whole_set_round_runs(client):
 def test_version_scores_average_only_finished_whole_set_round_evaluations(client):
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             add_eval_run(
                 conn,
                 "RUN-v1-a",
@@ -583,7 +579,7 @@ def test_stop_active_rounds_keeps_waiting_proposals_open(client):
     )
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "INSERT INTO rounds (round_id, recipe_version, settings, stage,"
                 " status, thread_id, started_by) VALUES"
@@ -610,7 +606,7 @@ def test_verdict_keeps_or_rolls_back_and_stopping_after_verdict_keeps_it(
 ):
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             add_eval_run(
                 conn,
                 "RUN-base-eval",
@@ -637,7 +633,7 @@ def test_verdict_keeps_or_rolls_back_and_stopping_after_verdict_keeps_it(
                 seconds_per_claim=10.0,
             )
         # Baseline held-out runs must be round runs to count; set their round ids.
-        with db.immediate(conn):
+        with conn.write():
             add_eval_run(
                 conn,
                 "RUN-base-h3",
@@ -657,7 +653,7 @@ def test_verdict_keeps_or_rolls_back_and_stopping_after_verdict_keeps_it(
                 seconds_per_claim=10.0,
             )
         # Mark baseline runs as belonging to a closed round.
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "INSERT INTO rounds (round_id, recipe_version, settings, stage,"
                 " status, thread_id, started_by) VALUES"
@@ -700,7 +696,7 @@ def test_verdict_keeps_or_rolls_back_and_stopping_after_verdict_keeps_it(
     assert approved["tried_version"] == 2
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             add_eval_run(
                 conn,
                 "RUN-v2-h1",
@@ -780,7 +776,7 @@ def test_stopped_or_unaffordable_evaluations_roll_back(client):
         # Reset the waiting proposal to test the other refusal kind.
         conn = connect()
         try:
-            with db.immediate(conn):
+            with conn.write():
                 conn.execute(
                     "UPDATE rounds SET proposal = ?, stage = 'improver_working'"
                     " WHERE round_id = ?",
@@ -800,7 +796,7 @@ def test_evaluation_is_refused_over_the_remaining_limit_and_stops_when_spent(
     round_id = created["round_id"]
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             # A seen cost per claim of $1 for the current model.
             add_eval_run(
                 conn,
@@ -834,7 +830,7 @@ def test_evaluation_is_refused_over_the_remaining_limit_and_stops_when_spent(
     # Raise the round's snapshot slightly so one evaluation fits, then spend it.
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             snapshot["spending_limit"] = 30.0
             conn.execute(
                 "UPDATE rounds SET settings = ? WHERE round_id = ?",
@@ -904,7 +900,7 @@ def test_improver_view_has_evaluation_set_answers_but_held_out_only_scores(
             (True, 2.5),
             (True, 3.0),
         ]
-        with db.immediate(conn):
+        with conn.write():
             add_eval_run(
                 conn,
                 "RUN-view-eval",
@@ -922,7 +918,7 @@ def test_improver_view_has_evaluation_set_answers_but_held_out_only_scores(
                 entries=[(True, 2.0)],
                 judge_cost=0.01,
             )
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "INSERT INTO rounds (round_id, recipe_version, settings, stage,"
                 " status, thread_id, started_by, held_out_before, held_out_after,"
@@ -1013,7 +1009,7 @@ def test_improver_call_and_judge_cost_count_toward_round_cost(client):
     assert response.json()["cost"] == pytest.approx(0.0125)
     conn = connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "INSERT INTO runs (run_id, kind, n, set_name, tiny, model,"
                 " reasoning_effort, status, version, round_id, judge_cost)"

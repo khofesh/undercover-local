@@ -138,7 +138,7 @@ def work_copies(client, run_id, copies):
 def set_run_times(run_id):
     conn = db.connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "UPDATE runs SET started_at = ?, finished_at = ? WHERE run_id = ?",
                 ("2026-01-01 00:00:00", "2026-01-01 00:00:20", run_id),

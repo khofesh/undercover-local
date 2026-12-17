@@ -136,7 +136,7 @@ def test_average_scores_leaves_out_a_missing_grade():
 def test_highest_cost_per_claim_and_scaled_estimate_for_a_new_model(client):
     conn = db.connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "INSERT INTO runs (run_id, kind, n, set_name, tiny, model,"
                 " reasoning_effort, status, version)"
@@ -183,7 +183,7 @@ def test_highest_cost_per_claim_and_scaled_estimate_for_a_new_model(client):
 def test_round_cost_counts_claim_calls_judge_and_improver_calls(client):
     conn = db.connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             round_id = "RND-cost"
             conn.execute(
                 "INSERT INTO rounds (round_id, recipe_version, settings, stage,"

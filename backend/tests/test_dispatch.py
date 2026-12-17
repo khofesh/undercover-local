@@ -204,7 +204,7 @@ def test_get_current_dispatch_builds_its_summary_cost_and_times(client):
     client.post(f"/api/runs/{run_id}/finish", json={"status": "finished"})
     conn = db.connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "UPDATE runs SET started_at = ?, finished_at = ? WHERE run_id = ?",
                 ("2026-01-01 00:00:00", "2026-01-01 00:00:10", run_id),

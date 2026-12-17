@@ -2,13 +2,14 @@
 
 import json
 import os
-import sqlite3
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from openrouter import OpenRouter, components
 from openrouter.utils.retries import BackoffStrategy, RetryConfig
+
+from backend import db
 
 JEV = "typesafe/jev-1.13"
 SERVER_URL = os.getenv("OPENROUTER_JUDGE_URL", "https://openrouter.ai")
@@ -160,7 +161,7 @@ def ungraded() -> dict[str, Any]:
     }
 
 
-def grade_row(row: sqlite3.Row, skip_judge: bool) -> dict[str, Any]:
+def grade_row(row: db.Row, skip_judge: bool) -> dict[str, Any]:
     """Grade one evaluation copy's answer or record that it was not graded."""
     if row["agent_decision"] is None:
         return {
@@ -197,9 +198,7 @@ def grade_row(row: sqlite3.Row, skip_judge: bool) -> dict[str, Any]:
     }
 
 
-def grade_rows(
-    rows: Sequence[sqlite3.Row], skip_judge: bool
-) -> dict[str, dict[str, Any]]:
+def grade_rows(rows: Sequence[db.Row], skip_judge: bool) -> dict[str, dict[str, Any]]:
     """Grade an evaluation's claims in parallel."""
     if not rows:
         return {}

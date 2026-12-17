@@ -132,7 +132,7 @@ def test_expired_session_is_refused(client, sign_in):
     sign_in()
     conn = db.connect()
     try:
-        with db.immediate(conn):
+        with conn.write():
             conn.execute(
                 "UPDATE sessions SET expires_at = ?",
                 ("2000-01-01 00:00:00",),

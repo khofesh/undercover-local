@@ -1,16 +1,32 @@
-"""The UnderCover database: SQLite, seeded from data/ on first start."""
+"""The UnderCover database's tables and data, seeded from data/ on first start."""
 
 import hashlib
 import json
 import os
 import re
 import secrets
-import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any
+
+import sqlalchemy
+from sqlalchemy import (
+    Column,
+    Double,
+    ForeignKey,
+    Identity,
+    Integer,
+    LargeBinary,
+    MetaData,
+    Table,
+    Text,
+)
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.expression import FunctionElement
+
+from backend.database import Connection, Row, connect, now_text
+
+__all__ = ["Connection", "Row", "connect", "now_text"]
 
 DATA = Path(__file__).parent.parent / "data"
 INSTRUCTIONS = Path(__file__).parent / "instructions"
@@ -20,208 +36,314 @@ DOCUMENTS = {
 }
 SECTION = re.compile(r"^## (\d+)\. (.+)$", re.MULTILINE)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS claims (
-    claim_id TEXT PRIMARY KEY,
-    policy_id TEXT NOT NULL,
-    customer_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    thread_id TEXT,
-    data TEXT NOT NULL,
-    original_claim_id TEXT,
-    evaluation_id TEXT
-);
-CREATE TABLE IF NOT EXISTS policies (policy_id TEXT PRIMARY KEY, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS customers (customer_id TEXT PRIMARY KEY, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS steps (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    claim_id TEXT NOT NULL REFERENCES claims,
-    kind TEXT NOT NULL,
-    text TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS decisions (
-    claim_id TEXT PRIMARY KEY REFERENCES claims,
-    decision TEXT NOT NULL,
-    payout REAL NOT NULL,
-    reason TEXT NOT NULL,
-    policy_section TEXT NOT NULL,
-    decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    needs_signoff INTEGER NOT NULL DEFAULT 0,
-    approval_limit REAL
-);
-CREATE TABLE IF NOT EXISTS payments (
-    claim_id TEXT PRIMARY KEY REFERENCES claims,
-    amount REAL NOT NULL,
-    paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    handler_id TEXT,
-    handler_name TEXT,
-    signed_off_at TEXT
-);
-CREATE TABLE IF NOT EXISTS signoffs (
-    claim_id TEXT PRIMARY KEY REFERENCES claims,
-    handler_id TEXT NOT NULL,
-    signed_off_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS runs (
-    run_id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    n INTEGER NOT NULL,
-    set_name TEXT,
-    tiny INTEGER NOT NULL DEFAULT 0,
-    model TEXT NOT NULL,
-    reasoning_effort TEXT NOT NULL,
-    status TEXT NOT NULL,
-    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    finished_at TEXT,
-    version INTEGER,
-    round_id TEXT,
-    judge_cost REAL NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS run_claims (
-    run_id TEXT NOT NULL REFERENCES runs,
-    claim_id TEXT NOT NULL REFERENCES claims,
-    position INTEGER NOT NULL,
-    PRIMARY KEY (run_id, claim_id)
-);
-CREATE TABLE IF NOT EXISTS model_calls (
-    claim_id TEXT NOT NULL REFERENCES claims,
-    run_id TEXT,
-    model TEXT NOT NULL,
-    prompt_tokens INTEGER NOT NULL,
-    completion_tokens INTEGER NOT NULL,
-    total_tokens INTEGER NOT NULL,
-    cost REAL NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS claim_work (
-    claim_id TEXT NOT NULL REFERENCES claims,
-    run_id TEXT,
-    seconds REAL NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS held_out_claims (
-    claim_id TEXT PRIMARY KEY,
-    policy_id TEXT NOT NULL,
-    customer_id TEXT NOT NULL,
-    data TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS eval_decisions (
-    set_name TEXT NOT NULL,
-    claim_id TEXT NOT NULL,
-    decision TEXT NOT NULL,
-    payout REAL NOT NULL,
-    tiny INTEGER NOT NULL,
-    reason TEXT NOT NULL DEFAULT '',
-    reference TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (set_name, claim_id)
-);
-CREATE TABLE IF NOT EXISTS judgments (
-    run_id TEXT NOT NULL REFERENCES runs,
-    claim_id TEXT NOT NULL REFERENCES claims,
-    grade REAL,
-    letter TEXT,
-    same_grounds REAL,
-    same_section REAL,
-    graded INTEGER NOT NULL DEFAULT 0,
-    judge_cost REAL NOT NULL DEFAULT 0,
-    probabilities TEXT,
-    PRIMARY KEY (run_id, claim_id)
-);
-CREATE TABLE IF NOT EXISTS handlers (
-    handler_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    role TEXT NOT NULL,
-    email TEXT NOT NULL,
-    can_approve_over_limit INTEGER NOT NULL,
-    salt BLOB,
-    password_hash BLOB
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    handler_id TEXT NOT NULL REFERENCES handlers,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS config_versions (
-    version INTEGER PRIMARY KEY,
-    instructions TEXT NOT NULL,
-    model TEXT NOT NULL,
-    reasoning_effort TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    proposed_by TEXT NOT NULL,
-    approved_by TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    current INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_by TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS settings_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    key TEXT NOT NULL,
-    old_value TEXT,
-    new_value TEXT NOT NULL,
-    updated_by TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS recipe_versions (
-    version INTEGER PRIMARY KEY,
-    recipe TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    proposed_by TEXT NOT NULL,
-    approved_by TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS rounds (
-    round_id TEXT PRIMARY KEY,
-    recipe_version INTEGER NOT NULL,
-    settings TEXT NOT NULL,
-    tried_version INTEGER,
-    reason TEXT,
-    held_out_before TEXT,
-    held_out_after TEXT,
-    verdict TEXT,
-    why TEXT,
-    cost REAL NOT NULL DEFAULT 0,
-    proposal TEXT,
-    stage TEXT NOT NULL,
-    status TEXT NOT NULL,
-    thread_id TEXT NOT NULL,
-    started_by TEXT NOT NULL,
-    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    finished_at TEXT,
-    first_evaluations_needed INTEGER NOT NULL DEFAULT 0,
-    first_evaluations_done INTEGER NOT NULL DEFAULT 0,
-    evaluations_done INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS round_approvals (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id TEXT NOT NULL REFERENCES rounds,
-    proposal_kind TEXT NOT NULL,
-    decision TEXT NOT NULL,
-    handler_id TEXT NOT NULL,
-    handler_name TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS improver_calls (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id TEXT NOT NULL REFERENCES rounds,
-    model TEXT NOT NULL,
-    prompt_tokens INTEGER NOT NULL,
-    completion_tokens INTEGER NOT NULL,
-    total_tokens INTEGER NOT NULL,
-    cost REAL NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-"""
+
+class utc_now(FunctionElement[str]):
+    """The current UTC time as text, in SQLite's format on both databases."""
+
+    type = Text()
+    inherit_cache = True
+
+
+@compiles(utc_now, "sqlite")
+def utc_now_sqlite(_element: utc_now, _compiler: Any, **_kw: Any) -> str:
+    return "CURRENT_TIMESTAMP"
+
+
+@compiles(utc_now, "postgresql")
+def utc_now_postgres(_element: utc_now, _compiler: Any, **_kw: Any) -> str:
+    return "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')"
+
+
+def column(name: str, kind: Any = Text, **options: Any) -> Column[Any]:
+    """A column that is required unless nullable=True is given."""
+    return Column(name, kind, nullable=options.pop("nullable", False), **options)
+
+
+def optional(name: str, kind: Any = Text) -> Column[Any]:
+    return Column(name, kind)
+
+
+def stamp(name: str) -> Column[Any]:
+    """A required time that defaults to now."""
+    return column(name, server_default=utc_now())
+
+
+def number(name: str, default: str | None = None) -> Column[Any]:
+    """Money, costs, seconds and grades: 8-byte floats on both databases."""
+    return column(name, Double, server_default=default)
+
+
+def flag(name: str, default: str | None = None) -> Column[Any]:
+    return column(name, Integer, server_default=default)
+
+
+def key(name: str, table: str | None = None) -> Column[Any]:
+    """A text primary key, or a required reference to another table's key."""
+    if table is None:
+        return Column(name, Text, primary_key=True)
+    return column(name, ForeignKey(f"{table}.{name}"))
+
+
+def serial() -> Column[Any]:
+    return Column("id", Integer, Identity(), primary_key=True)
+
+
+SCHEMA = MetaData()
+
+Table(
+    "claims",
+    SCHEMA,
+    key("claim_id"),
+    column("policy_id"),
+    column("customer_id"),
+    column("status"),
+    flag("attempts", "0"),
+    optional("thread_id"),
+    column("data"),
+    optional("original_claim_id"),
+    optional("evaluation_id"),
+)
+Table("policies", SCHEMA, key("policy_id"), column("data"))
+Table("customers", SCHEMA, key("customer_id"), column("data"))
+Table(
+    "steps",
+    SCHEMA,
+    serial(),
+    key("claim_id", "claims"),
+    column("kind"),
+    column("text"),
+    stamp("created_at"),
+)
+Table(
+    "decisions",
+    SCHEMA,
+    Column("claim_id", Text, ForeignKey("claims.claim_id"), primary_key=True),
+    column("decision"),
+    number("payout"),
+    column("reason"),
+    column("policy_section"),
+    stamp("decided_at"),
+    flag("needs_signoff", "0"),
+    optional("approval_limit", Double),
+)
+Table(
+    "payments",
+    SCHEMA,
+    Column("claim_id", Text, ForeignKey("claims.claim_id"), primary_key=True),
+    number("amount"),
+    stamp("paid_at"),
+    optional("handler_id"),
+    optional("handler_name"),
+    optional("signed_off_at"),
+)
+Table(
+    "signoffs",
+    SCHEMA,
+    Column("claim_id", Text, ForeignKey("claims.claim_id"), primary_key=True),
+    column("handler_id"),
+    stamp("signed_off_at"),
+)
+Table(
+    "runs",
+    SCHEMA,
+    key("run_id"),
+    column("kind"),
+    column("n", Integer),
+    optional("set_name"),
+    flag("tiny", "0"),
+    column("model"),
+    column("reasoning_effort"),
+    column("status"),
+    stamp("started_at"),
+    optional("finished_at"),
+    optional("version", Integer),
+    optional("round_id"),
+    number("judge_cost", "0"),
+)
+Table(
+    "run_claims",
+    SCHEMA,
+    Column("run_id", Text, ForeignKey("runs.run_id"), primary_key=True),
+    Column("claim_id", Text, ForeignKey("claims.claim_id"), primary_key=True),
+    column("position", Integer),
+)
+Table(
+    "model_calls",
+    SCHEMA,
+    key("claim_id", "claims"),
+    optional("run_id"),
+    column("model"),
+    column("prompt_tokens", Integer),
+    column("completion_tokens", Integer),
+    column("total_tokens", Integer),
+    number("cost"),
+    stamp("created_at"),
+)
+Table(
+    "claim_work",
+    SCHEMA,
+    key("claim_id", "claims"),
+    optional("run_id"),
+    number("seconds"),
+    stamp("created_at"),
+)
+Table(
+    "held_out_claims",
+    SCHEMA,
+    key("claim_id"),
+    column("policy_id"),
+    column("customer_id"),
+    column("data"),
+)
+Table(
+    "eval_decisions",
+    SCHEMA,
+    Column("set_name", Text, primary_key=True),
+    Column("claim_id", Text, primary_key=True),
+    column("decision"),
+    number("payout"),
+    flag("tiny"),
+    column("reason", server_default=""),
+    column("reference", server_default=""),
+)
+Table(
+    "judgments",
+    SCHEMA,
+    Column("run_id", Text, ForeignKey("runs.run_id"), primary_key=True),
+    Column("claim_id", Text, ForeignKey("claims.claim_id"), primary_key=True),
+    optional("grade", Double),
+    optional("letter"),
+    optional("same_grounds", Double),
+    optional("same_section", Double),
+    flag("graded", "0"),
+    number("judge_cost", "0"),
+    optional("probabilities"),
+)
+Table(
+    "handlers",
+    SCHEMA,
+    key("handler_id"),
+    column("name"),
+    column("role"),
+    column("email"),
+    flag("can_approve_over_limit"),
+    optional("salt", LargeBinary),
+    optional("password_hash", LargeBinary),
+)
+Table(
+    "sessions",
+    SCHEMA,
+    key("token_hash"),
+    key("handler_id", "handlers"),
+    column("expires_at"),
+    column("created_at"),
+)
+Table(
+    "config_versions",
+    SCHEMA,
+    Column("version", Integer, primary_key=True, autoincrement=False),
+    column("instructions"),
+    column("model"),
+    column("reasoning_effort"),
+    column("reason"),
+    column("proposed_by"),
+    column("approved_by"),
+    stamp("created_at"),
+    stamp("approved_at"),
+    flag("current", "0"),
+)
+Table(
+    "settings",
+    SCHEMA,
+    key("key"),
+    column("value"),
+    column("updated_by"),
+    stamp("updated_at"),
+)
+Table(
+    "settings_history",
+    SCHEMA,
+    serial(),
+    column("key"),
+    optional("old_value"),
+    column("new_value"),
+    column("updated_by"),
+    stamp("updated_at"),
+)
+Table(
+    "recipe_versions",
+    SCHEMA,
+    Column("version", Integer, primary_key=True, autoincrement=False),
+    column("recipe"),
+    column("reason"),
+    column("proposed_by"),
+    column("approved_by"),
+    stamp("created_at"),
+    stamp("approved_at"),
+)
+Table(
+    "rounds",
+    SCHEMA,
+    key("round_id"),
+    column("recipe_version", Integer),
+    column("settings"),
+    optional("tried_version", Integer),
+    optional("reason"),
+    optional("held_out_before"),
+    optional("held_out_after"),
+    optional("verdict"),
+    optional("why"),
+    number("cost", "0"),
+    optional("proposal"),
+    column("stage"),
+    column("status"),
+    column("thread_id"),
+    column("started_by"),
+    stamp("started_at"),
+    optional("finished_at"),
+    flag("first_evaluations_needed", "0"),
+    flag("first_evaluations_done", "0"),
+    flag("evaluations_done", "0"),
+)
+Table(
+    "round_approvals",
+    SCHEMA,
+    serial(),
+    key("round_id", "rounds"),
+    column("proposal_kind"),
+    column("decision"),
+    column("handler_id"),
+    column("handler_name"),
+    column("reason"),
+    stamp("decided_at"),
+)
+Table(
+    "improver_calls",
+    SCHEMA,
+    serial(),
+    key("round_id", "rounds"),
+    column("model"),
+    column("prompt_tokens", Integer),
+    column("completion_tokens", Integer),
+    column("total_tokens", Integer),
+    number("cost"),
+    stamp("created_at"),
+)
+
+# Postgres has no rowid, so the tables listed newest first by insertion order
+# get an identity column of that name, as SQLite's rowid behaves.
+ROWID_TABLES = ("runs", "rounds")
+
+
+def create_tables(conn: Connection) -> None:
+    """Create any missing table, on SQLite or Postgres."""
+    SCHEMA.create_all(conn.connection)
+    if conn.postgres:
+        for table in ROWID_TABLES:
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS"
+                " rowid BIGINT GENERATED BY DEFAULT AS IDENTITY"
+            )
 
 
 def load(name: str) -> Any:
@@ -295,64 +417,31 @@ def instructions_text() -> str:
 
 
 def path() -> str:
-    """Return the database path, from UNDERCOVER_DB or undercover.db."""
+    """Return the SQLite database path, from UNDERCOVER_DB or undercover.db."""
     return os.getenv("UNDERCOVER_DB", "undercover.db")
 
 
-def connect() -> sqlite3.Connection:
-    """Open a connection to the database with WAL and a 30-second lock wait."""
-    conn = sqlite3.connect(path(), check_same_thread=False, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 30000")
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
-
-
-@contextmanager
-def immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """Run one short write transaction, taking the write lock up front."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield conn
-    except BaseException:
-        conn.rollback()
-        raise
-    else:
-        conn.commit()
-
-
-def connection() -> Iterator[sqlite3.Connection]:
-    """Yield a connection for one request, committing at the end."""
-    conn = connect()
-    try:
-        with conn:
-            yield conn
-    finally:
-        conn.close()
-
-
-def columns(conn: sqlite3.Connection, table: str) -> set[str]:
+def columns(conn: Connection, table: str) -> set[str]:
     """Return a table's existing column names."""
-    return {
-        row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-    }
+    inspector = sqlalchemy.inspect(conn.connection)
+    if not inspector.has_table(table):
+        return set()
+    return {column["name"] for column in inspector.get_columns(table)}
 
 
 def add_columns(
-    conn: sqlite3.Connection, table: str, specs: tuple[tuple[str, str], ...]
+    conn: Connection, table: str, specs: tuple[tuple[str, str], ...]
 ) -> None:
     """Add any missing columns to an existing table."""
     existing = columns(conn, table)
-    for column, ddl in specs:
-        if existing and column not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    for name, ddl in specs:
+        if existing and name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
-def retire_old_runs(conn: sqlite3.Connection) -> None:
+def retire_old_runs(conn: Connection) -> None:
     """Replace a pre-swarm runs table, or add its newer columns."""
-    run_columns = columns(conn, "runs")
-    if "kind" not in run_columns:
+    if "kind" not in columns(conn, "runs"):
         conn.execute("DROP TABLE IF EXISTS run_claims")
         conn.execute("DROP TABLE runs")
         return
@@ -362,36 +451,29 @@ def retire_old_runs(conn: sqlite3.Connection) -> None:
         (
             ("version", "INTEGER"),
             ("round_id", "TEXT"),
-            ("judge_cost", "REAL NOT NULL DEFAULT 0"),
+            ("judge_cost", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
         ),
     )
 
 
-def migrate(conn: sqlite3.Connection) -> None:
-    """Bring an existing database up to the current schema."""
-    tables = {
-        row["name"]
-        for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-        ).fetchall()
-    }
+def migrate(conn: Connection) -> None:
+    """Bring a database from an earlier build up to the current schema."""
     conn.execute("DROP TABLE IF EXISTS todos")
-    if "runs" in tables:
+    if columns(conn, "runs"):
         retire_old_runs(conn)
     add_columns(
         conn,
         "claims",
         tuple(
-            (column, "TEXT")
-            for column in ("thread_id", "original_claim_id", "evaluation_id")
+            (name, "TEXT")
+            for name in ("thread_id", "original_claim_id", "evaluation_id")
         ),
     )
     add_columns(
         conn,
         "payments",
         tuple(
-            (column, "TEXT")
-            for column in ("handler_id", "handler_name", "signed_off_at")
+            (name, "TEXT") for name in ("handler_id", "handler_name", "signed_off_at")
         ),
     )
     add_columns(
@@ -399,7 +481,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         "decisions",
         (
             ("needs_signoff", "INTEGER NOT NULL DEFAULT 0"),
-            ("approval_limit", "REAL"),
+            ("approval_limit", "DOUBLE PRECISION"),
         ),
     )
     add_columns(
@@ -410,30 +492,36 @@ def migrate(conn: sqlite3.Connection) -> None:
             ("reference", "TEXT NOT NULL DEFAULT ''"),
         ),
     )
-    conn.executescript(SCHEMA)
+    create_tables(conn)
+
+
+def count(conn: Connection, table: str) -> int:
+    return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
 
 
 def init() -> None:
     """Create the tables and seed them from data/ if they are empty."""
     conn = connect()
-    with conn:
-        conn.executescript(SCHEMA)
+    try:
+        create_tables(conn)
         migrate(conn)
-        if conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0] == 0:
-            seed(conn)
-        else:
-            if conn.execute("SELECT COUNT(*) FROM handlers").fetchone()[0] == 0:
-                seed_handlers(conn)
-            if conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
-                seed_settings(conn)
-            if conn.execute("SELECT COUNT(*) FROM config_versions").fetchone()[0] == 0:
-                seed_config_versions(conn)
-            if conn.execute("SELECT COUNT(*) FROM recipe_versions").fetchone()[0] == 0:
-                seed_recipe_versions(conn)
-    conn.close()
+        with conn.write():
+            if count(conn, "claims") == 0:
+                seed(conn)
+            else:
+                if count(conn, "handlers") == 0:
+                    seed_handlers(conn)
+                if count(conn, "settings") == 0:
+                    seed_settings(conn)
+                if count(conn, "config_versions") == 0:
+                    seed_config_versions(conn)
+                if count(conn, "recipe_versions") == 0:
+                    seed_recipe_versions(conn)
+    finally:
+        conn.close()
 
 
-def seed_handlers(conn: sqlite3.Connection) -> None:
+def seed_handlers(conn: Connection) -> None:
     """Load the handlers and hash the shared handler password when one is set."""
     password = os.getenv("HANDLER_PASSWORD")
     rows = []
@@ -463,7 +551,7 @@ def seed_handlers(conn: sqlite3.Connection) -> None:
     )
 
 
-def seed_settings(conn: sqlite3.Connection) -> None:
+def seed_settings(conn: Connection) -> None:
     """Load the editable settings from data/ and company.json."""
     source = load("settings.json")
     values = {
@@ -480,7 +568,7 @@ def seed_settings(conn: sqlite3.Connection) -> None:
     )
 
 
-def seed_config_versions(conn: sqlite3.Connection) -> None:
+def seed_config_versions(conn: Connection) -> None:
     """Seed version 1 of the claim agent's configuration."""
     conn.execute(
         "INSERT INTO config_versions"
@@ -497,7 +585,7 @@ def recipe_text() -> str:
     return (INSTRUCTIONS / "recipe.md").read_text(encoding="utf-8")
 
 
-def seed_recipe_versions(conn: sqlite3.Connection) -> None:
+def seed_recipe_versions(conn: Connection) -> None:
     """Seed version 1 of the improver's recipe."""
     conn.execute(
         "INSERT INTO recipe_versions"
@@ -507,7 +595,7 @@ def seed_recipe_versions(conn: sqlite3.Connection) -> None:
     )
 
 
-def seed(conn: sqlite3.Connection) -> None:
+def seed(conn: Connection) -> None:
     """Load the queue and reference data, and the answer-key tables."""
     seed_handlers(conn)
     seed_settings(conn)

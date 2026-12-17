@@ -179,19 +179,22 @@ Phases 4 to 6 come before the Week 3 Day 2 build. Phase 7 changes the briefs and
 
 First the backend changes how it talks to the database, with nothing else changing, so the existing tests show nothing broke.
 
-- `backend/database.py` makes the engine: SQLite at `UNDERCOVER_DB` as now, or Postgres when `DATABASE_URL` is set. The schema becomes SQLAlchemy `MetaData`, so one definition creates the tables on both. Columns added since the pilot become part of it, which removes `PRAGMA table_info`.
-- `backend/dependencies.py` has the `Database` dependency, a connection in a transaction that commits when the request ends, as the Week 3 briefs expect.
-- Queries stay as SQL, through SQLAlchemy Core's `text()` with named parameters. An ORM rewrite would change every operation for no gain the briefs need.
-- The SQLite-only SQL goes. Claiming a claim becomes one conditional `UPDATE ... WHERE status = 'waiting'` that checks how many rows changed. Judgments use `INSERT ... ON CONFLICT DO UPDATE`, and new rows return their ids with `RETURNING`. SQLite and Postgres both accept all three.
-- Money and costs become `DOUBLE PRECISION`, and the app writes every time itself.
+- `backend/database.py` makes the engine: SQLite at `UNDERCOVER_DB` as now, or Postgres when `DATABASE_URL` is set. The schema becomes SQLAlchemy `MetaData` in `backend/db.py`, so one definition creates the tables on both. Older SQLite files are still upgraded, now through SQLAlchemy's inspector in place of `PRAGMA table_info`.
+- `backend/dependencies.py` has the `Database` dependency, a connection for each request, closed when the request ends.
+- Queries stay as SQL with their `?` placeholders. The connection passes them to the driver, changing `?` to psycopg's `%s` on Postgres, and returns rows read by name or position, as `sqlite3.Row` does. An ORM rewrite would change every operation for no gain the briefs need.
+- Writes run in `conn.write()`, one transaction with one writer at a time: `BEGIN IMMEDIATE` on SQLite, and on Postgres a transaction-level advisory lock, which keeps the reasoning that made `BEGIN IMMEDIATE` safe. Statements outside it commit on their own. Anything the agent must see is committed before the operation returns, as the Day 4 brief asks.
+- The SQLite-only SQL goes. Judgments use `INSERT ... ON CONFLICT DO UPDATE`, and new usage rows come back with `RETURNING *`. Runs and rounds are listed in insertion order with `ORDER BY rowid`, so on Postgres they get an identity column named `rowid`.
+- Money and costs become 8-byte floats on both. Times stay text in SQLite's format: defaults use a time expression that writes that format on both databases, and updates pass the time from the app.
 
 Success criteria:
 
-- [ ] No module outside `backend/database.py` imports `sqlite3`, shown by a search
-- [ ] Every existing backend test passes without changing what it checks
-- [ ] Two workers starting the same claim at once on SQLite: one succeeds and one is refused
-- [ ] The Playwright tests pass
-- [ ] `npm run check` is green
+- [x] No module outside `backend/database.py` imports `sqlite3`, shown by a search
+- [x] Every existing backend test passes without changing what it checks
+- [x] Two workers starting the same claim at once on SQLite: one succeeds and one is refused
+- [x] The Playwright tests pass
+- [x] `npm run check` is green
+
+Notes: `backend/tests/test_database.py` covers the two workers, rows, rollback, and money and time formats. Tests that set up a database from an earlier build still use `sqlite3` directly, as only SQLite files come from earlier builds.
 
 ## Phase 5: The product on Postgres
 

@@ -2,8 +2,9 @@
 
 import json
 import os
-import sqlite3
 from typing import Any
+
+import sqlalchemy.exc
 
 from backend import db
 
@@ -38,7 +39,7 @@ def seed_values() -> dict[str, Any]:
     }
 
 
-def read_value(conn: sqlite3.Connection, key: str) -> Any:
+def read_value(conn: db.Connection, key: str) -> Any:
     """Read one setting's decoded JSON value from the database."""
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
     if row is None:
@@ -46,12 +47,12 @@ def read_value(conn: sqlite3.Connection, key: str) -> Any:
     return json.loads(row["value"])
 
 
-def values(conn: sqlite3.Connection) -> dict[str, Any]:
+def values(conn: db.Connection) -> dict[str, Any]:
     """Return every editable setting's current value."""
     return {key: read_value(conn, key) for key in EDITABLE_KEYS}
 
 
-def approval_limit_for(conn: sqlite3.Connection) -> float:
+def approval_limit_for(conn: db.Connection) -> float:
     """Return the approval limit from an open connection, with a data fallback."""
     value = read_value(conn, "approval_limit")
     if value is None:
@@ -65,7 +66,7 @@ def approval_limit() -> float:
     try:
         try:
             return approval_limit_for(conn)
-        except sqlite3.OperationalError:
+        except sqlalchemy.exc.DBAPIError:
             return float(db.load("company.json")["payout_approval_limit"])
     finally:
         conn.close()
@@ -145,14 +146,13 @@ def validate(key: str, value: Any) -> Any:
     return cleaned
 
 
-def update(conn: sqlite3.Connection, key: str, value: Any, handler_name: str) -> None:
+def update(conn: db.Connection, key: str, value: Any, handler_name: str) -> None:
     """Save a setting change and record it in the history."""
     old = read_value(conn, key)
     encoded = json.dumps(value)
     conn.execute(
-        "UPDATE settings SET value = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP"
-        " WHERE key = ?",
-        (encoded, handler_name, key),
+        "UPDATE settings SET value = ?, updated_by = ?, updated_at = ? WHERE key = ?",
+        (encoded, handler_name, db.now_text(), key),
     )
     conn.execute(
         "INSERT INTO settings_history (key, old_value, new_value, updated_by)"
@@ -161,7 +161,7 @@ def update(conn: sqlite3.Connection, key: str, value: Any, handler_name: str) ->
     )
 
 
-def metadata(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
+def metadata(conn: db.Connection) -> dict[str, dict[str, str]]:
     """Return who last changed each setting and when."""
     rows = conn.execute("SELECT key, updated_by, updated_at FROM settings").fetchall()
     return {
@@ -170,7 +170,7 @@ def metadata(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
     }
 
 
-def history(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def history(conn: db.Connection) -> list[dict[str, Any]]:
     """Return the setting changes, newest first."""
     rows = conn.execute(
         "SELECT key, old_value, new_value, updated_by, updated_at"

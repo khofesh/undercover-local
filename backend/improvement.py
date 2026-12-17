@@ -1,11 +1,10 @@
 """Improvement rules, version scores, spending estimates and round costs."""
 
 import json
-import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
-from backend import scoring, settings, versions
+from backend import db, scoring, settings, versions
 
 SCORE_KEYS = (
     "decision_accuracy",
@@ -52,7 +51,7 @@ def average_scores(
     return result
 
 
-def run_scores(conn: sqlite3.Connection, run: sqlite3.Row) -> dict[str, float | None]:
+def run_scores(conn: db.Connection, run: db.Row) -> dict[str, float | None]:
     """Compute one evaluation run's score dict from the backend's records."""
     rows = conn.execute(
         "SELECT d.decision AS agent_decision, d.payout AS agent_payout,"
@@ -75,7 +74,7 @@ def run_scores(conn: sqlite3.Connection, run: sqlite3.Row) -> dict[str, float | 
 
 
 def version_scores(
-    conn: sqlite3.Connection, version: int, set_name: str
+    conn: db.Connection, version: int, set_name: str
 ) -> dict[str, float | None] | None:
     """Average a version's finished whole-set evaluation runs from rounds."""
     runs = conn.execute(
@@ -143,7 +142,7 @@ def keep_or_roll_back(
     return True, f"{', '.join(better)} improved"
 
 
-def highest_model_cost(conn: sqlite3.Connection, model: str) -> float | None:
+def highest_model_cost(conn: db.Connection, model: str) -> float | None:
     """Return the highest cost per claim seen in an evaluation for a model."""
     rows = conn.execute(
         "SELECT r.run_id, r.model,"
@@ -179,7 +178,7 @@ def price_ratio(target: str, source: str) -> float:
 
 
 def cost_per_claim_estimate(
-    conn: sqlite3.Connection, model: str, current_model: str
+    conn: db.Connection, model: str, current_model: str
 ) -> float:
     """Estimate one claim's cost for a model from runs or the current model."""
     seen = highest_model_cost(conn, model)
@@ -193,7 +192,7 @@ def cost_per_claim_estimate(
     return current * price_ratio(model, current_model)
 
 
-def claims_in_set(conn: sqlite3.Connection, set_name: str) -> int:
+def claims_in_set(conn: db.Connection, set_name: str) -> int:
     """Return the whole-set claim count for an evaluation set."""
     row = conn.execute(
         "SELECT COUNT(*) AS count FROM eval_decisions WHERE set_name = ?",
@@ -203,8 +202,8 @@ def claims_in_set(conn: sqlite3.Connection, set_name: str) -> int:
 
 
 def estimate_evaluation_cost(
-    conn: sqlite3.Connection,
-    round_row: sqlite3.Row,
+    conn: db.Connection,
+    round_row: db.Row,
     set_name: str,
     model: str,
 ) -> float:
@@ -217,12 +216,12 @@ def estimate_evaluation_cost(
     return per_claim * claims_in_set(conn, set_name)
 
 
-def round_settings(round_row: sqlite3.Row) -> dict[str, Any]:
+def round_settings(round_row: db.Row) -> dict[str, Any]:
     """Return a round's saved settings snapshot."""
     return json.loads(round_row["settings"])
 
 
-def round_cost(conn: sqlite3.Connection, round_id: str) -> float:
+def round_cost(conn: db.Connection, round_id: str) -> float:
     """Return everything a round has spent: claim calls, judge and improver."""
     row = conn.execute(
         "SELECT"
@@ -238,7 +237,7 @@ def round_cost(conn: sqlite3.Connection, round_id: str) -> float:
     return float(row["cost"])
 
 
-def refresh_round_cost(conn: sqlite3.Connection, round_id: str) -> float:
+def refresh_round_cost(conn: db.Connection, round_id: str) -> float:
     """Store and return a round's current cost."""
     cost = round_cost(conn, round_id)
     conn.execute("UPDATE rounds SET cost = ? WHERE round_id = ?", (cost, round_id))
