@@ -40,6 +40,10 @@ e2e/.auth/
 .playwright-mcp/
 
 # AWS and AgentCore
+.terraform/
+*.tfstate*
+*.tfplan
+infra/.run/
 cdk.out/
 .bedrock_agentcore/
 agentcore/.cli/
@@ -74,3 +78,5 @@ labs/*_desk/
 *.swp
 .DS_Store
 Thumbs.db
+
+.terraform/*

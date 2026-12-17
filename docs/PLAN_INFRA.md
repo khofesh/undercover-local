@@ -100,28 +100,41 @@ On the emulator, `requests` and `httpx` must trust its certificate and still rea
 
 Small trials in a temporary folder, before we build on them. Nothing from this phase is kept except the results.
 
-- [ ] Terraform is installed, and its version is recorded here
-- [ ] Terraform's AWS provider reaches the emulator with normal TLS checks, and `terraform apply` creates a security group
-- [ ] `terraform apply` creates an `aws_db_instance` with Postgres on the emulator
-- [ ] psycopg connects to it, creates a table, writes a row and reads it back. If not, the same check passes on the local Postgres container
-- [ ] A Lambda function on the emulator, with psycopg in its package, reads that row
-- [ ] `terraform destroy` removes everything, and a second `terraform apply` works after the emulator restarts
-- [ ] The results are written into this plan, with the choice between RDS on the emulator and the container
+- [x] Terraform is installed, and its version is recorded here
+- [x] Terraform's AWS provider reaches the emulator with normal TLS checks, and `terraform apply` creates a security group
+- [x] `terraform apply` creates an `aws_db_instance` with Postgres on the emulator
+- [x] psycopg connects to it, creates a table, writes a row and reads it back. If not, the same check passes on the local Postgres container
+- [ ] A Lambda function on the emulator, with psycopg in its package, reads that row. **Fails: see the results**
+- [x] `terraform destroy` removes everything, and a second `terraform apply` works after the emulator restarts
+- [x] The results are written into this plan, with the choice between RDS on the emulator and the container
 
 If Terraform can't work with the emulator at all, stop and review the plan.
 
+### Results
+
+Tried on 2026-12-17 with Terraform 1.17.3, the AWS provider 6.75.0 and AWS Emulator 1.0.1285 (1.0.1294 is out), natively on Linux.
+
+- **Terraform works.** The provider reaches the emulator through `AWS_ENDPOINT_URL` and the emulator's `ca_bundle`, with TLS checks on. A security group, a parameter group and an `aws_db_instance` are created, changed and destroyed. Creating the instance takes about 80 seconds.
+- **RDS on the emulator is a real PostgreSQL 17.9,** served by the emulator's own process on `127.0.0.1`. psycopg wrote a row and read it back with `sslmode=verify-full` against the emulator's `ca.pem`. The emulator honors `rds.force_ssl`: with `1` a connection without TLS is refused, with `0` it is allowed.
+- **The database's port is random,** new for each instance, and the instance's `port` setting is ignored: Terraform's `port` attribute reports the setting, while `endpoint` has the port that answers. The outputs read the port from `endpoint`.
+- **After a restart the emulator is empty,** so the emulator's state file is out of date. `up` deletes it when it starts the emulator itself, and a fresh `apply` works.
+- **A Lambda function on the emulator can't reach the database.** Its Python is the emulator's own interpreter, not CPython's: it loads no C extensions (no `psycopg_binary`, no `pydantic_core`), and it has no `_ssl` or `_ctypes`, and a partial `socket`. psycopg fails to import on both the 3.12 and 3.13 runtimes, and so does the pure-Python pg8000 (`socket.inet_ntop`). The same limits mean a FastAPI app, or a function calling any HTTPS address, won't run in a Lambda on the emulator. **Part B must be reviewed against this before phase 5:** the Day 2 Lab 2 row of its table, "App on Lambda", doesn't hold on this build.
+- **The choice: RDS on the emulator when it runs natively on Linux.** In Docker, on a Mac or Windows, the database's random port inside the container can't be published to the host, so there a local `postgres:17` container on `127.0.0.1` serves the data, and Terraform still creates the RDS instance on the emulator to rehearse it. `database_url()` hides the difference.
+
 ## Phase 2: The `infra/` folder
 
-- [ ] `terraform fmt -check` and `terraform validate` pass in `infra/`
-- [ ] `manage.py up` takes a stopped emulator to a database that answers, and running it again changes nothing
-- [ ] `manage.py status` shows the emulator's account and never the password
-- [ ] `manage.py down` leaves no Terraform resources and no emulator process that `up` started
-- [ ] Tests show that each target refuses the other's account before Terraform runs
-- [ ] `git status` shows no state file, plan file or password after a full run
-- [ ] `terraform plan` for `aws` has TLS forced on, encrypted storage, the `project = undercover` tag, and no final snapshot or backups left behind to pay for
-- [ ] `infra/README.md` covers Linux, Mac and Windows; on a Mac or Windows the emulator runs in Docker
+- [x] `terraform fmt -check` and `terraform validate` pass in `infra/`
+- [x] `manage.py up` takes a stopped emulator to a database that answers, and running it again changes nothing
+- [x] `manage.py status` shows the emulator's account and never the password
+- [x] `manage.py down` leaves no Terraform resources and no emulator process that `up` started
+- [x] Tests show that each target refuses the other's account before Terraform runs
+- [x] `git status` shows no state file, plan file or password after a full run
+- [x] `terraform plan` for `aws` has TLS forced on, encrypted storage, the `project = undercover` tag, and no final snapshot or backups left behind to pay for
+- [x] `infra/README.md` covers Linux, Mac and Windows; on a Mac or Windows the emulator runs in Docker
 
 Nothing is created on AWS in this phase.
+
+Notes: the AWS plan is checked by `terraform -chdir=infra test`, with a stand-in provider, so no account is needed. The Docker route was run end to end with Podman standing in for Docker; on Linux it adds `:Z` to the mount and runs as the user (`--userns=keep-id` under Podman). `undercover-infra-policy.json` can't be checked on the emulator, which never refuses a request: phase 6 is its first real test.
 
 ## Phase 3: The notebooks' connection
 

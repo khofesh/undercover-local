@@ -1,6 +1,6 @@
 # Status
 
-The improvement build from `docs/PLAN_IMPROVE.md` is built.
+The improvement build from `docs/PLAN_IMPROVE.md` is built. Part A of `docs/PLAN_INFRA.md` is built: the Week 3 database's infrastructure in `infra/`. The product still runs on SQLite.
 
 ## Built
 
@@ -27,6 +27,7 @@ The improvement build from `docs/PLAN_IMPROVE.md` is built.
   - Queue (`#/`), Claim (`#/claims/<id>`), Configuration (`#/configuration`), Scoreboard (`#/scoreboard`), Evaluation (`#/scoreboard/<id>`), Improvement (`#/improvement`), Settings (`#/settings`). Every page has a page header, consistent spacing, right-aligned numbers with units, colored-and-worded statuses, readable diffs, actionable loading/empty/error states, and a confirmation dialog before settings changes and proposal approvals/rejections. Non-authorized handlers see why they cannot sign off, act on rounds or change settings.
   - Improvement page shows round stages and progress (first evaluations 1-3 of 3, improver working, change waiting, evaluations 1-3 of 3, verdict, recipe waiting, finished/stopped), waiting proposal diffs with model/effort before and after, approve/reject with reason, rounds newest first with settings, version tried, reason, scores before/after, verdict and why, approvals, timestamps and cost, an SVG chart of held-out accuracy and grade per version, and recipe versions with the same diff view.
 - `e2e/`: Playwright tests with stand-ins for the agent service (port 8003) and judge (port 8004), own database, checkpoints, `HANDLER_PASSWORD` and judge env. They cover sign-in, queue/dispatch/evaluations/claims, configuration, approving a proposal through the API and page, settings change, theme persistence and an evaluation's copy pages.
+- `infra/`: Terraform for UnderCover's Postgres on Amazon RDS (the instance, its security group and a parameter group forcing TLS), with two targets chosen by `UNDERCOVER_TARGET`: `emulator` (the default, AWS Emulator) and `aws`. Each has its own variables file and state, and every command refuses the other target's account. `infra/manage.py` runs `up`, `status` and `down`; on the emulator in Docker (Mac and Windows), a local `postgres:17` container on `127.0.0.1:55432` holds the data. See `infra/README.md`.
 - Tests: Python and dashboard use stub models, stub judges and isolated databases/checkpoints; `npm run check` is green with `.env` moved aside; tests never call a model or the real judge.
 
 ## Live checks
@@ -48,6 +49,7 @@ Live runs with the default model were stopped early for cleanup after one comple
 - Environment settings: `UNDERCOVER_DB` (default `undercover.db`), `UNDERCOVER_CHECKPOINTS` (default `checkpoints.db`), `UNDERCOVER_AGENT` (default `http://127.0.0.1:8002`), `MODEL_NAME` (default `openai/gpt-6-luna`), `HANDLER_PASSWORD` (needed for sign-in), `OPENROUTER_JUDGE_URL` (default `https://openrouter.ai`).
 - To start from fresh data, run `npm run seed` (or stop everything and delete `undercover.db` and `checkpoints.db`).
 - `npm run check` runs every check and is green with `.env` moved aside.
+- Week 3's database (not used by the product yet): with `DB_PASSWORD` in `.env`, `uv run infra/manage.py up` starts AWS Emulator and creates the database, `uv run infra/manage.py status` shows it, and `uv run infra/manage.py down` removes it and stops the emulator. Set `UNDERCOVER_TARGET=aws` in `.env` for real AWS. `terraform -chdir=infra test` checks the AWS plan without an account.
 
 ## Not built yet
 
