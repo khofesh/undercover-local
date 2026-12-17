@@ -97,6 +97,7 @@ def test_up_refuses_the_wrong_account_before_terraform_runs(
     wrong = REAL_ACCOUNT if chosen == "emulator" else "000000000000"
     monkeypatch.setattr(manage, "account", lambda: wrong)
     monkeypatch.setattr(manage, "emulator_mode", lambda: "native")
+    monkeypatch.setattr(manage, "start_postgres", lambda: False)
     with pytest.raises(manage.InfraError, match="Nothing was changed"):
         manage.up()
     assert terraform.calls == []
@@ -116,6 +117,7 @@ def stub_emulator(monkeypatch, healthy):
     monkeypatch.setattr(manage, "account", lambda: "000000000000")
     monkeypatch.setattr(manage, "emulator_mode", lambda: "native")
     monkeypatch.setattr(manage, "database_answers", lambda url: True)
+    monkeypatch.setattr(manage, "start_postgres", lambda: False)
     return state
 
 
@@ -125,11 +127,15 @@ def test_up_starts_the_emulator_and_applies(
     state = stub_emulator(monkeypatch, healthy=False)
     stale = manage.emulator_state()
     stale.write_text("{}")
+    monkeypatch.setattr(manage, "start_postgres", lambda: True)
     manage.up()
     assert state["started"] == 1
     assert not stale.exists()
     assert ("apply", "-auto-approve", "-var-file=emulator.tfvars") in terraform.calls
-    assert manage.read_started() == {"emulator": {"pid": 4242}}
+    assert manage.read_started() == {
+        "emulator": {"pid": 4242},
+        "postgres": "undercover-postgres",
+    }
 
 
 def test_up_again_leaves_a_running_emulator_alone(monkeypatch, terraform, emulator_ca):
@@ -198,7 +204,12 @@ def test_aws_down_destroys_only_after_a_typed_yes(monkeypatch, terraform):
     assert ("apply", str(plan)) in terraform.calls
 
 
-def test_database_url_verifies_tls_and_hides_nothing_it_needs(terraform, emulator_ca):
+def test_aws_database_url_verifies_tls_and_hides_nothing_it_needs(
+    monkeypatch, terraform, tmp_path
+):
+    monkeypatch.setenv("UNDERCOVER_TARGET", "aws")
+    bundle = tmp_path / "rds.pem"
+    monkeypatch.setattr(manage, "database_ca", lambda chosen: bundle)
     url = manage.database_url()
     address, query = url.split("?")
     assert address.startswith("postgresql://undercover:")
@@ -206,17 +217,19 @@ def test_database_url_verifies_tls_and_hides_nothing_it_needs(terraform, emulato
     password = address.removeprefix("postgresql://undercover:").rsplit("@", 1)[0]
     assert unquote(password) == PASSWORD
     assert "sslmode=verify-full" in query
-    assert unquote(query.split("sslrootcert=")[1]) == str(emulator_ca)
+    assert unquote(query.split("sslrootcert=")[1]) == str(bundle)
 
 
-def test_database_url_in_docker_uses_the_local_container(monkeypatch, terraform):
-    monkeypatch.setattr(manage, "emulator_mode", lambda: "docker")
+@pytest.mark.parametrize("mode", ["native", "docker"])
+def test_emulator_database_url_uses_the_local_container(mode, monkeypatch, terraform):
+    monkeypatch.setattr(manage, "emulator_mode", lambda: mode)
     url = manage.database_url()
     assert "@127.0.0.1:55432/undercover" in url
     assert terraform.calls == []
 
 
 def test_database_url_without_a_database_says_to_run_up(monkeypatch):
+    monkeypatch.setenv("UNDERCOVER_TARGET", "aws")
     monkeypatch.setattr(manage, "terraform", lambda *args, **kwargs: "{}")
     with pytest.raises(manage.InfraError, match=r"manage\.py up"):
         manage.database_url()
@@ -275,7 +288,13 @@ def test_status_without_a_database(monkeypatch, emulator_ca, capsys):
 def test_down_stops_only_what_up_started(monkeypatch, terraform, emulator_ca):
     stub_emulator(monkeypatch, healthy=True)
     stopped = []
-    monkeypatch.setattr(manage, "docker", lambda *args: stopped.append(args))
+
+    def docker(*args, env=None):
+        stopped.append(args)
+        names = "undercover-lambda-app\n" if args[0] == "ps" else ""
+        return SimpleNamespace(returncode=0, stdout=names, stderr="")
+
+    monkeypatch.setattr(manage, "docker", docker)
     monkeypatch.setattr(manage, "stop_emulator", stopped.append)
     manage.down()
     assert ("destroy", "-auto-approve", "-var-file=emulator.tfvars") in terraform.calls
@@ -283,7 +302,12 @@ def test_down_stops_only_what_up_started(monkeypatch, terraform, emulator_ca):
 
     manage.write_started({"emulator": {"pid": 4242}, "postgres": "undercover-postgres"})
     manage.down()
-    assert stopped == [("stop", "undercover-postgres"), {"pid": 4242}]
+    assert stopped[1:] == [
+        ("rm", "-f", "undercover-lambda-app"),
+        ("stop", "undercover-postgres"),
+        {"pid": 4242},
+    ]
+    assert stopped[0][0] == "ps"
     assert manage.read_started() == {}
 
 
@@ -411,6 +435,8 @@ def test_local_postgres_starts_once_without_the_password_on_its_command_line(
     def docker(*args, env=None):
         calls.append(args)
         envs.append(env)
+        if args[:2] == ("network", "inspect"):
+            return SimpleNamespace(returncode=1, stdout="", stderr="")
         if args[0] == "container":
             return SimpleNamespace(
                 returncode=0, stdout=str(running["now"]).lower(), stderr=""
@@ -421,10 +447,13 @@ def test_local_postgres_starts_once_without_the_password_on_its_command_line(
     monkeypatch.setattr(manage, "docker", docker)
     assert manage.start_postgres()
     assert not manage.start_postgres()
-    run = calls[1]
+    assert ("network", "create", "undercover") in calls
+    index = next(i for i, call in enumerate(calls) if call[0] == "run")
+    run = calls[index]
     assert "127.0.0.1:55432:5432" in run
+    assert run[run.index("--network") :][:2] == ("--network", "undercover")
     assert not any(PASSWORD in arg for arg in run)
-    assert envs[1]["POSTGRES_PASSWORD"] == PASSWORD
+    assert envs[index]["POSTGRES_PASSWORD"] == PASSWORD
 
 
 def test_docker_failures_are_reported(monkeypatch):
@@ -464,3 +493,35 @@ def test_main(monkeypatch, capsys):
     monkeypatch.setenv("UNDERCOVER_TARGET", "prod")
     assert manage.main(["status"]) == 1
     assert "emulator or aws" in capsys.readouterr().err
+
+
+def test_up_writes_database_url_to_env_and_down_takes_it_out(
+    monkeypatch, terraform, emulator_ca, capsys
+):
+    stub_emulator(monkeypatch, healthy=True)
+    manage.ENV_FILE.write_text("OPENROUTER_API_KEY=kept\n")
+    manage.up()
+    env = manage.ENV_FILE.read_text()
+    assert "OPENROUTER_API_KEY=kept" in env
+    assert f"DATABASE_URL={manage.database_url()}" in env
+    manage.up()
+    assert manage.ENV_FILE.read_text().count("DATABASE_URL=") == 1
+    manage.down()
+    assert manage.ENV_FILE.read_text() == "OPENROUTER_API_KEY=kept\n"
+    out = capsys.readouterr().out
+    assert "Wrote DATABASE_URL to .env" in out
+    assert "Took DATABASE_URL out of .env" in out
+    assert manage.quote(PASSWORD, safe="") not in out
+
+
+def test_aws_down_takes_database_url_out_only_after_a_typed_yes(monkeypatch, terraform):
+    monkeypatch.setenv("UNDERCOVER_TARGET", "aws")
+    monkeypatch.setattr(manage, "account", lambda: REAL_ACCOUNT)
+    manage.ENV_FILE.write_text("DATABASE_URL=postgresql://x\n")
+    monkeypatch.setattr("builtins.input", lambda prompt: "no")
+    with pytest.raises(manage.InfraError):
+        manage.down()
+    assert "DATABASE_URL" in manage.ENV_FILE.read_text()
+    monkeypatch.setattr("builtins.input", lambda prompt: "yes")
+    manage.down()
+    assert "DATABASE_URL" not in manage.ENV_FILE.read_text()

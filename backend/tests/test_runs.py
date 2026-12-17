@@ -125,11 +125,6 @@ def test_old_queue_run_operations_and_todos_are_gone(client):
     assert client.post("/api/runs/RUN-1/todos").status_code == 404
     conn = db.connect()
     try:
-        assert (
-            conn.execute(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'todos'"
-            ).fetchone()[0]
-            == 0
-        )
+        assert db.columns(conn, "todos") == set()
     finally:
         conn.close()

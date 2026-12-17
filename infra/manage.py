@@ -21,11 +21,12 @@ from urllib.parse import quote
 
 import boto3
 import psycopg
-from dotenv import load_dotenv
+from dotenv import get_key, load_dotenv, set_key, unset_key
 
 INFRA = Path(__file__).resolve().parent
 RUN = INFRA / ".run"
 STARTED = RUN / "started.json"
+ENV_FILE = INFRA.parent / ".env"
 TARGETS = ("emulator", "aws")
 REGION = "us-east-1"
 EMULATOR_ACCOUNT = "000000000000"
@@ -35,6 +36,8 @@ EMULATOR_IMAGE = "undercover-aws-emulator"
 EMULATOR_CONTAINER = "undercover-emulator"
 POSTGRES_CONTAINER = "undercover-postgres"
 POSTGRES_PORT = 55432
+NETWORK = "undercover"
+FUNCTION_PREFIX = "undercover-lambda-"
 RDS_CA_URL = "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem"
 UP_HINT = "Run: uv run infra/manage.py up"
 CREDENTIAL_VARIABLES = (
@@ -190,7 +193,7 @@ def database_ca(chosen: str) -> Path:
 def database_url() -> str:
     chosen = target()
     password = quote(db_password(), safe="")
-    if chosen == "emulator" and emulator_mode() == "docker":
+    if chosen == "emulator":
         return (
             f"postgresql://undercover:{password}@127.0.0.1:{POSTGRES_PORT}/undercover"
             "?sslmode=disable"
@@ -305,12 +308,30 @@ def stop_emulator(started: dict[str, Any]) -> None:
     print("Stopped the emulator.")
 
 
+def ensure_network() -> None:
+    """The network on which the local functions reach the local Postgres."""
+    if docker("network", "inspect", NETWORK).returncode:
+        docker_ok("network", "create", NETWORK)
+
+
+def stop_functions() -> list[str]:
+    """Remove the local runs of Lambda functions, and return their names."""
+    listed = docker(
+        "ps", "-a", "--filter", f"name={FUNCTION_PREFIX}", "--format", "{{.Names}}"
+    )
+    names = listed.stdout.split()
+    for name in names:
+        docker_ok("rm", "-f", name)
+    return names
+
+
 def start_postgres() -> bool:
     if container_running(POSTGRES_CONTAINER):
         return False
+    ensure_network()
     env = {**os.environ, "POSTGRES_PASSWORD": db_password()}
     docker_ok(
-        "run", "-d", "--rm", "--name", POSTGRES_CONTAINER,
+        "run", "-d", "--rm", "--name", POSTGRES_CONTAINER, "--network", NETWORK,
         "-p", f"127.0.0.1:{POSTGRES_PORT}:5432",
         "-e", "POSTGRES_USER=undercover", "-e", "POSTGRES_DB=undercover",
         "-e", "POSTGRES_PASSWORD",
@@ -346,7 +367,7 @@ def up() -> None:
             started["emulator"] = start_emulator()
             write_started(started)
             emulator_state().unlink(missing_ok=True)
-        if emulator_mode() == "docker" and start_postgres():
+        if start_postgres():
             started["postgres"] = POSTGRES_CONTAINER
             write_started(started)
     connect_target(chosen)
@@ -357,7 +378,21 @@ def up() -> None:
         terraform("apply", "-auto-approve", "-var-file=emulator.tfvars")
     url = database_url()
     wait_for(lambda: database_answers(url), "The database")
+    remember_database_url(url)
     status()
+
+
+def remember_database_url(url: str) -> None:
+    """Put the database's address in .env for the product, without printing it."""
+    ENV_FILE.touch()
+    set_key(ENV_FILE, "DATABASE_URL", url, quote_mode="never")
+    print("Wrote DATABASE_URL to .env")
+
+
+def forget_database_url() -> None:
+    if ENV_FILE.exists() and get_key(ENV_FILE, "DATABASE_URL") is not None:
+        unset_key(ENV_FILE, "DATABASE_URL")
+        print("Took DATABASE_URL out of .env")
 
 
 def status() -> None:
@@ -376,7 +411,7 @@ def status() -> None:
         return
     where = f"{out['host']}:{out['port']}"
     print(f"Database: {out['database']} as {out['username']} at {where}")
-    if chosen == "emulator" and emulator_mode() == "docker":
+    if chosen == "emulator":
         print(f"Data:     the local Postgres container at 127.0.0.1:{POSTGRES_PORT}")
     print(f"Answers:  {'yes' if database_answers(database_url()) else 'no'}")
 
@@ -388,6 +423,7 @@ def down() -> None:
         connect_target(chosen)
         terraform("init", "-input=false", capture=True)
         plan_and_confirm("-destroy")
+        forget_database_url()
         return
     started = read_started()
     if emulator_healthy():
@@ -397,6 +433,9 @@ def down() -> None:
     else:
         print("The emulator isn't running, so nothing on it is left.")
         emulator_state().unlink(missing_ok=True)
+    forget_database_url()
+    if started.get("postgres") and (stopped := stop_functions()):
+        print(f"Removed the local runs of {', '.join(stopped)}.")
     if started.pop("postgres", None):
         docker("stop", POSTGRES_CONTAINER)
         print("Stopped the local Postgres container.")
@@ -412,7 +451,7 @@ def main(args: list[str]) -> int:
     if len(args) != 1 or args[0] not in COMMANDS:
         print(__doc__)
         return 2
-    load_dotenv(INFRA.parent / ".env", override=True)
+    load_dotenv(ENV_FILE, override=True)
     try:
         COMMANDS[args[0]]()
     except InfraError as error:

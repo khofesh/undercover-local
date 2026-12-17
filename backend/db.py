@@ -330,9 +330,9 @@ Table(
     stamp("created_at"),
 )
 
-# Postgres has no rowid, so the tables listed newest first by insertion order
-# get an identity column of that name, as SQLite's rowid behaves.
-ROWID_TABLES = ("runs", "rounds")
+# Postgres has no rowid, so the tables read in insertion order get an identity
+# column of that name, as SQLite's rowid behaves.
+ROWID_TABLES = ("runs", "rounds", "model_calls", "claim_work")
 
 
 def create_tables(conn: Connection) -> None:

@@ -98,8 +98,6 @@ class Connection:
         return sql.replace("%", "%%").replace("?", "%s") if self.postgres else sql
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> Result:
-        if not params:
-            return Result(self.connection.exec_driver_sql(sql))
         return Result(
             self.connection.exec_driver_sql(self.statement(sql), tuple(params))
         )

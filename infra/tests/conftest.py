@@ -13,6 +13,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     monkeypatch.setattr(manage, "RUN", tmp_path / "run")
     monkeypatch.setattr(manage, "STARTED", tmp_path / "run" / "started.json")
+    monkeypatch.setattr(manage, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(manage, "emulator_state", lambda: tmp_path / "emulator.tfstate")
     for name in [
         *manage.CREDENTIAL_VARIABLES,

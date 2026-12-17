@@ -104,12 +104,7 @@ def test_seed_empties_queue_tables_and_loads_the_queue_again(client, sign_in):
         assert after[table] == 0
     conn = db.connect()
     try:
-        assert (
-            conn.execute(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'todos'"
-            ).fetchone()[0]
-            == 0
-        )
+        assert db.columns(conn, "todos") == set()
     finally:
         conn.close()
     claims = client.get("/api/claims").json()
@@ -137,7 +132,7 @@ def test_seed_clears_evaluation_copies_and_reseeds_the_answer_key(client):
     assert client.get("/api/claims/CLM-1001").json()["steps"] == []
 
 
-def test_migration_retires_old_runs_and_todos_with_foreign_keys():
+def test_migration_retires_old_runs_and_todos_with_foreign_keys(sqlite_only):
     conn = sqlite3.connect(db.path())
     conn.executescript(
         """
@@ -193,7 +188,7 @@ def test_seed_while_another_connection_is_open(client):
     assert raw_counts()["policies"] == 50
 
 
-def test_backend_connections_use_wal_and_wait_for_locks():
+def test_backend_connections_use_wal_and_wait_for_locks(sqlite_only):
     conn = db.connect()
     try:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
@@ -240,7 +235,7 @@ def test_seed_reads_only_queue_data_and_answer_key_tables_not_security():
     assert "security" not in source
     expected = {c["claim_id"] for c in json.loads((DATA / "claims.json").read_text())}
     seed.run()
-    conn = sqlite3.connect(db.path())
+    conn = db.connect()
     try:
         queue = {
             row[0] for row in conn.execute("SELECT claim_id FROM claims").fetchall()

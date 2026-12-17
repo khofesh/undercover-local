@@ -18,7 +18,8 @@ Each target has its own variables file (`emulator.tfvars`, `aws.tfvars`) and its
 2. **AWS Emulator**
    - Linux: the package, as the [AWS Emulator user guide](https://docs.aws.amazon.com/emulator/latest/userguide/) shows. `aws-emulator -v` checks it.
    - Mac and Windows: [Docker Desktop](https://www.docker.com/products/docker-desktop/), running. The first `up` builds the emulator's image from `emulator/Dockerfile`.
-3. **A database password** in `.env`. Make one with:
+3. **Docker or Podman, on every system,** for the local Postgres container that holds the data on the emulator. With Podman on Linux, start its socket (`systemctl --user start podman.socket`) and set `DOCKER_HOST=unix:///run/user/<your user id>/podman/podman.sock`.
+4. **A database password** in `.env`. Make one with:
 
    ```
    uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -42,9 +43,10 @@ On the emulator, `up` takes about 90 seconds and is safe to run again. Starting 
 
 ## The database
 
+`up` writes the database's address into `.env` as `DATABASE_URL`, so `npm run dev` and `npm run seed` use it, and `down` takes it out. It never prints it.
+
 - **On AWS:** one `db.t4g.micro` Postgres 17 instance in one zone, with encrypted storage, no backups and no final snapshot. Its endpoint is public, because Lambda and AgentCore Runtime have no fixed addresses outside a VPC; a long password and TLS, which the database forces, protect it. It holds only fictional data. Connections verify the server's certificate against the [RDS certificate bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem), which is downloaded to `infra/.run/` the first time.
-- **On the emulator on Linux:** the same RDS instance, served by the emulator on `127.0.0.1` with TLS verified against the emulator's certificate.
-- **On the emulator in Docker:** Terraform still creates the RDS instance on the emulator, but its port inside the container can't be reached, so a local `postgres:17` container on `127.0.0.1:55432` holds the data. `down` stops it, and its data goes with it.
+- **On the emulator:** Terraform still creates the RDS instance on the emulator, but the emulator's database only imitates Postgres: it's a translation layer over SQLite, with no schemas, row locks or advisory locks. So a local `postgres:17` container on `127.0.0.1:55432` holds the data, on every system. `down` stops it, and its data goes with it.
 
 The notebooks never need to know which: `week3_infra.database_url()` gives the address.
 
@@ -68,9 +70,23 @@ database_url = infra.database_url()
 3. Set `UNDERCOVER_TARGET=aws` in `.env` and run `uv run infra/manage.py up`.
 4. When the labs are done, run `uv run infra/manage.py down`.
 
+## Lambda functions on the emulator
+
+The emulator's Lambda can't run our functions, so on the emulator `week3_infra.function_address()` runs a function's package locally in AWS's own Lambda image, `public.ecr.aws/lambda/python:3.12`, after the notebook has created the function on the emulator:
+
+```python
+app_url = infra.function_address(FUNCTION_NAME, url_config["FunctionUrl"], PACKAGE, settings)
+```
+
+On AWS it returns the Function URL unchanged. On the emulator it starts a container named `undercover-lambda-<name>` with the package mounted read-only at `/var/task`, the function's handler and environment, and `local_lambda/adapter.py` in front of the Lambda runtime. The adapter turns each HTTP request into a Function URL event and the reply back into HTTP, on `127.0.0.1` only. With `auth="AWS_IAM"` it refuses a request without a valid signature from the emulator's credentials. Each container handles one request at a time, like one copy of a function.
+
+The functions reach the local Postgres as `undercover-postgres:5432` on the `undercover` network; `week3_infra.lambda_database_url(PACKAGE)` gives that address. On AWS it gives the RDS address with TLS verified, and copies RDS's certificates into the package. `infra.stop_functions()` removes the local runs, and `down` does too. Packages are built for x86-64, so on an Apple silicon Mac they run under emulation, more slowly.
+
+What the local runs don't test: a Function URL's own limits and error pages, and TLS to the database.
+
 ## What the emulator can't do
 
-On AWS Emulator 1.0.1285, a Lambda function runs on the emulator's own Python, which has no C extensions, no `ssl` and a partial `socket`. So a Lambda function on the emulator can't reach the database or an HTTPS address. Gateway targets and Policy in `ENFORCE` mode don't work either.
+On AWS Emulator 1.0.1285, a Lambda function runs on the emulator's own Python, which has no C extensions, no `ssl` and a partial `socket`. So a Lambda function on the emulator can't reach the database or an HTTPS address. Gateway targets and Policy in `ENFORCE` mode don't work either, and its RDS database only imitates Postgres.
 
 ## Checks
 

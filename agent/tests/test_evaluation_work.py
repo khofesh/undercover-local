@@ -103,18 +103,9 @@ def test_held_approval_copy_finishes_with_its_checkpoint_thread_cleared(monkeypa
         assert copy["payment"] is None
         assert copy["thread_id"]
         thread_ids.append(copy["thread_id"])
-    conn = checkpoints.connect()
-    try:
+    with checkpoints.opened() as saver:
         for thread_id in thread_ids:
-            assert (
-                conn.execute(
-                    "SELECT COUNT(*) FROM checkpoints WHERE thread_id = ?",
-                    (thread_id,),
-                ).fetchone()[0]
-                == 0
-            )
-    finally:
-        conn.close()
+            assert saver.get_tuple({"configurable": {"thread_id": thread_id}}) is None
 
     evaluation = main.call("GET", f"/api/evaluations/{run['run_id']}")
     assert evaluation["status"] == "finished"

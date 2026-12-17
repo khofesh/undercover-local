@@ -365,7 +365,9 @@ def test_a_failed_claim_starts_fresh_on_a_new_thread():
     assert all(not isinstance(m, ToolMessage) for m in first_messages)
 
 
-def test_checkpoints_use_undercover_checkpoints_and_stay_in_tmp_path(tmp_path):
+def test_checkpoints_use_undercover_checkpoints_and_stay_in_tmp_path(
+    tmp_path, sqlite_only
+):
     assert checkpoints.path() == str(tmp_path / "checkpoints.db")
     conn = checkpoints.connect()
     try:
@@ -567,7 +569,7 @@ def test_work_time_excludes_the_signoff_wait_and_records_resume_with_no_run(
     assert work_rows()[0]["run_id"] == "RUN-time"
     assert work_rows()[0]["seconds"] > 0
 
-    time.sleep(0.2)
+    time.sleep(1)
     assert (
         client.post(
             "/api/sign-in",
@@ -588,7 +590,7 @@ def test_work_time_excludes_the_signoff_wait_and_records_resume_with_no_run(
     assert len(rows) == 2
     assert rows[0]["run_id"] == "RUN-time"
     assert rows[1]["run_id"] is None
-    assert sum(row["seconds"] for row in rows) < 0.15
+    assert sum(row["seconds"] for row in rows) < 0.75
 
 
 def test_a_failed_attempt_records_its_seconds_with_its_run():
