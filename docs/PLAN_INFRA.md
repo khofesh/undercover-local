@@ -28,7 +28,7 @@ Every command checks the account before it does anything. The emulator's account
 
 ### What the emulator can and can't do
 
-We tried 1.0.1285 and 1.0.1295 with small throwaway functions:
+We tried 1.0.1285, 1.0.1295 and 1.0.1296 with small throwaway functions:
 
 | Part | On the emulator |
 |---|---|
@@ -38,9 +38,11 @@ We tried 1.0.1285 and 1.0.1295 with small throwaway functions:
 | Memory, with both of the lab's strategies | Works, but records hold the raw messages because no model runs |
 | Lambda Function URL with IAM sign-in | Refuses unsigned requests; signed requests not tried |
 | Gateway with OpenAPI or MCP server targets | **Doesn't work.** It reports `READY` but lists no tools |
-| Policy in `ENFORCE` mode | **Doesn't work.** A $4,800 payment went through |
+| Gateway with a Lambda target and an inline tool schema | Works on 1.0.1296, for a function the emulator's Lambda can run: it lists the tool and calls the function |
+| Policy in `ENFORCE` mode | **Doesn't work.** A $4,800 payment went through, on 1.0.1296 too |
 | RDS, and Terraform itself | Terraform works. The database behind the instance answers as PostgreSQL 17.9 but isn't Postgres: see phase 5 |
-| AgentCore Runtime with `agentcore deploy` | Not tried yet. Phase 8 finds out |
+| AgentCore Runtime with `agentcore deploy` | Deploys, but **no UnderCover agent runs.** A zip of about 36 MB can't be read, and the code runs on RustPython, which loads no C extensions: see phase 8 |
+| IAM policies | **Can't be tested, by design.** The emulator never refuses a request signed with its own keys |
 
 The emulator loses everything when it stops. Starting it again means applying Terraform and seeding the database again, so one command does all of that.
 
@@ -305,6 +307,14 @@ Success criteria:
 - [ ] `npm run check` is green
 
 Notes: the trial on emulator build 1.0.1295, with the CLI at 1.0.0-rc.5 through `npx` and the emulator's settings: `agentcore create` made the hello world, and `agentcore deploy` ran to the end. It created the bootstrap, enabled Transaction Search and deployed `AgentCore-hellolab-default`, with the runtime `READY` and its 37 MB zip in the bootstrap's bucket. `agentcore invoke` then failed: "the agent runtime's code object at s3://cdk-hnb659fds-assets-000000000000-us-east-1/... could not be read". So no agent runs on the emulator, and on Days 4 and 5 every cell that calls Runtime stops there, as the table in phase 7 says. `agentcore remove all` and a deploy removed the stack, and `delete_bootstrap()` from `week3day4_aws.py` removed the bootstrap and its bucket from the emulator.
+
+Tried again on 1.0.1296, on 2026-12-17:
+
+- `agentcore deploy` still works, and `agentcore invoke --runtime agent` still fails with the same "code object could not be read". The zip is in the bucket, 36.7 MB.
+- **It's the zip's size.** A runtime made with `create_agent_runtime` from a few-KB zip, a pure-Python server on port 8080, is `READY` and answers an invoke. The same zip padded to 36 MB, uploaded in parts, fails with "could not be read". A single `PutObject` of that size gets 413.
+- **And the code runs on RustPython 0.6.0,** not CPython. `ssl` imports, `_ctypes` doesn't, and `pydantic_core` fails on its compiled `_pydantic_core`. So even a small enough zip can't run the claim agent, which needs pydantic, LangChain and psycopg. The result stands: on Days 4 and 5 every cell that calls Runtime stops on the emulator, and `agentcore dev` runs the agent on the laptop instead.
+- **Gateway and Policy:** an OpenAPI target still lists no tools. A Lambda target with an inline tool schema does: the Gateway listed `app___pay_claim` and called a pure-Python function. With a policy engine in `ENFORCE` mode on the Gateway, a `permit` for the target and the lab's `forbid` over $1,000, both `ACTIVE`, a $4,800 payment still went through. So Policy can only be tested on AWS. The labs' targets are the app's OpenAPI document and the context layer's MCP server, so the Gateway cells keep stopping on the emulator.
+- The phase's other open criteria are AWS only. The emulator doesn't test IAM, so whether `undercover-infra-policy.json` is enough can only be shown on AWS, and on the emulator the data is in the local container without TLS.
 
 ## Choices to review
 
