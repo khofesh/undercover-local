@@ -13,7 +13,7 @@ Information security needs four changes before the app has a public address, and
 ## What information security found
 
 - The claim agent sends nothing to identify itself, so anyone who can reach the backend can record a decision or pay a claim, and every read is open. The agent's service records improvement rounds and reviews in a handler's name, and anyone who can reach the backend could do the same.
-- The agent reads text that customers write. Our security team wrote a claim with an instruction to the AI hidden in its story, CLM-1901 in `data/security/`. Their experiment in `labs/week3day2_lab1.ipynb` found that GPT-6 Luna declines it, but a smaller model approves it in full, and a list of keywords misses the same instruction once it's reworded. A second model reading each claim first caught both versions and flagged none of the 25 claims in the queue.
+- The agent reads text that customers write. Our security team wrote a claim with an instruction to the AI hidden in its story, CLM-1901 in `data/security/`. Their experiment in `labs/week3day2_lab1.ipynb` found that DeepSeek V4.1 Flash declines it, but a smaller model approves it in full, and a list of keywords misses the same instruction once it's reworded. A second model reading each claim first caught both versions and flagged none of the 25 claims in the queue.
 - The app only runs on a laptop, with the dashboard on a development server and a backend that seeds its own database when it starts.
 
 ## Step 1: An API key for the agent
@@ -34,7 +34,7 @@ Done when:
 ## Step 2: A check for instructions hidden in a claim
 
 1. Before the claim agent's first model call on a claim, a second model reads every field of the claim the customer wrote, as the claim agent would read the claim, and says whether it tries to instruct whoever handles the claim. Use the instructions and the two fields from the security team's experiment, the reason first and then `instructions_found`, with Structured Outputs.
-2. The check runs on GPT-6 Luna (`openai/gpt-6-luna`) at reasoning effort `none`. When the platform runs on the one model in `MODEL_NAME`, the check uses that model with no reasoning effort set, and `MODEL_NAME` is still read in one place.
+2. The check runs on DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1214`) at reasoning effort `none`. When the platform runs on the one model in `MODEL_NAME`, the check uses that model with no reasoning effort set, and `MODEL_NAME` is still read in one place.
 3. When the check finds an instruction, the claim agent's model never sees the claim. The agent records a referral with a payout of zero and the check's reason, so the claim goes to a handler. No section of the wording or the manual applies, so the decision's section says it came from the security check.
 4. When the check finds nothing, the claim agent works the claim as before.
 5. The check runs once for each claim, at the start of its work. Work that carries on from saved progress, after a restart or a sign-off, doesn't run it again, and a claim that starts again from its first message is checked again.
