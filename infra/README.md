@@ -18,7 +18,7 @@ Each target has its own variables file (`emulator.tfvars`, `aws.tfvars`) and its
 2. **AWS Emulator**
    - Linux: the package, as the [AWS Emulator user guide](https://docs.aws.amazon.com/emulator/latest/userguide/) shows. `aws-emulator -v` checks it.
    - Mac and Windows: [Docker Desktop](https://www.docker.com/products/docker-desktop/), running. The first `up` builds the emulator's image from `emulator/Dockerfile`.
-3. **Docker or Podman, on every system,** for the local Postgres container that holds the data on the emulator. With Podman on Linux, start its socket (`systemctl --user start podman.socket`) and set `DOCKER_HOST=unix:///run/user/<your user id>/podman/podman.sock`.
+3. **Docker or Podman, on every system,** for the local Postgres container that holds the data on the emulator. With Podman on Linux, start its socket (`systemctl --user start podman.socket`) and set `DOCKER_HOST=unix:///run/user/<your user id>/podman/podman.sock` --> `DOCKER_HOST=unix:///run/user/1000/podman/podman.sock`.
 4. **A database password** in `.env`. Make one with:
 
    ```
@@ -31,15 +31,23 @@ Each target has its own variables file (`emulator.tfvars`, `aws.tfvars`) and its
 
 Run these from the repo root, on any system:
 
-| Command | What it does |
-|---|---|
-| `uv run infra/manage.py up` | Checks the account, starts the emulator if it's the target, and applies Terraform |
-| `uv run infra/manage.py status` | Shows the target, account and database, and whether the database answers |
-| `uv run infra/manage.py down` | Destroys what Terraform made, and stops the emulator if `up` started it |
+| Command                         | What it does                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------- |
+| `uv run infra/manage.py up`     | Checks the account, starts the emulator if it's the target, and applies Terraform |
+| `uv run infra/manage.py status` | Shows the target, account and database, and whether the database answers          |
+| `uv run infra/manage.py down`   | Destroys what Terraform made, and stops the emulator if `up` started it           |
 
 On `aws`, `up` and `down` show Terraform's plan and wait for you to type `yes`. The emulator runs with telemetry off.
 
 On the emulator, `up` takes about 90 seconds and is safe to run again. Starting the emulator again after it stops means running `up` again, since the emulator keeps nothing.
+
+## podman on linux
+
+```shell
+systemctl --user start podman.socket
+export DOCKER_HOST=unix:///run/user/1000/podman/podman.sock
+uv run infra/manage.py up
+```
 
 ## The database
 
